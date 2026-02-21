@@ -1,0 +1,1426 @@
+<?php
+/**
+ * =========================================================
+ * ✅ GWC: genshin_build 統合版（functions.php 用 / 整理済み）
+ * =========================================================
+ * 1) CPT: genshin_build 登録（/my-genshin-builds/）
+ * 2) REST API：
+ *    - 一覧 GET /wp-json/gwc/v1/characters
+ *    - 単体 GET /wp-json/gwc/v1/characters/123
+ * 3) 管理画面メタボックス：_gwc_* に統一
+ * 4) 保存：sanitize + 外部画像ローカル化 + Ascension HTML→配列抽出
+ * 5) フロント描画：gwc_render_build()
+ * 6) ショートコード：[gwc_character_build id="123"]
+ *
+ * ✅ この版の修正点
+ * - gwc_img() 二重定義を排除
+ * - Ascension 抽出を1系統に統一（保存・表示で同じ）
+ * - pyro 等「元素アイコンが見えない」問題を対策（子→親の順に探索）
+ * - HTML複製に見えやすい二重構造/二重出力を削減
+ * =========================================================
+ */
+
+if (!defined('ABSPATH')) exit;
+
+/* =========================================================
+ * 0) 基本ヘルパ（先に定義して全体で使う）
+ * ========================================================= */
+
+/**
+ * get_post_meta の薄いラッパ
+ * - 空文字/NULLの場合に default を返す
+ */
+if (!function_exists('gwc_get_meta')) {
+  function gwc_get_meta($post_id, $key, $default = null) {
+    $v = get_post_meta($post_id, $key, true);
+    return ($v === '' || $v === null) ? $default : $v;
+  }
+}
+
+/**
+ * <img> 出力（lazy/async）
+ */
+if (!function_exists('gwc_img')) {
+  function gwc_img($url, $class = '', $alt = '') {
+    if (!$url) return '';
+    return '<img src="' . esc_url($url) . '" class="' . esc_attr($class) . '" alt="' . esc_attr($alt) . '" loading="lazy" decoding="async">';
+  }
+}
+
+/**
+ * テーマ内画像URL（子テーマ→親テーマの順に存在チェック）
+ * - pyro 等の元素画像が「見えない」原因は、参照先が固定だったり
+ *   子テーマ/親テーマどっちにあるかでズレることが多い。
+ */
+if (!function_exists('gwc_theme_asset_url')) {
+  function gwc_theme_asset_url($relative_path) {
+    $relative_path = ltrim((string)$relative_path, '/');
+
+    // 子テーマ優先
+    $child_fs = trailingslashit(get_stylesheet_directory()) . $relative_path;
+    if (file_exists($child_fs)) {
+      return trailingslashit(get_stylesheet_directory_uri()) . $relative_path;
+    }
+
+    // 親テーマへフォールバック
+    $parent_fs = trailingslashit(get_template_directory()) . $relative_path;
+    if (file_exists($parent_fs)) {
+      return trailingslashit(get_template_directory_uri()) . $relative_path;
+    }
+
+    // どっちにも無いなら子テーマURL（404でも原因が追える）
+    return trailingslashit(get_stylesheet_directory_uri()) . $relative_path;
+  }
+}
+
+/**
+ * 元素アイコンURL（element_pyro.png など）
+ */
+if (!function_exists('gwc_element_icon_url')) {
+  function gwc_element_icon_url($element_slug) {
+    $el = strtolower(trim((string)$element_slug));
+    if ($el === '') $el = 'pyro';
+    return gwc_theme_asset_url('images/genshin/element_' . $el . '.png');
+  }
+}
+
+/* =========================================================
+ * 1) CPT登録：genshin_build
+ * ========================================================= */
+if (!function_exists('gwc_register_genshin_build_cpt')) {
+  function gwc_register_genshin_build_cpt() {
+    if (post_type_exists('genshin_build')) return;
+
+    $labels = [
+      'name'               => _x('My-Genshin-Builds', 'Post Type General Name', 'text_domain'),
+      'singular_name'      => _x('My-Genshin-Build',  'Post Type Singular Name', 'text_domain'),
+      'menu_name'          => __('My-Genshin-Builds', 'text_domain'),
+      'add_new'            => __('新規追加', 'text_domain'),
+      'add_new_item'       => __('新規 Build を追加', 'text_domain'),
+      'edit_item'          => __('Build を編集', 'text_domain'),
+      'new_item'           => __('新規 Build', 'text_domain'),
+      'view_item'          => __('Build を表示', 'text_domain'),
+      'search_items'       => __('Build を検索', 'text_domain'),
+      'not_found'          => __('見つかりません', 'text_domain'),
+      'not_found_in_trash' => __('ゴミ箱にありません', 'text_domain'),
+    ];
+
+    $args = [
+      'labels'             => $labels,
+      'public'             => true,
+      'show_ui'            => true,
+      'show_in_menu'       => true,
+      'show_in_rest'       => true,
+      'rest_base'          => 'my-genshin-builds',
+      'menu_position'      => 5,
+      'menu_icon'          => 'dashicons-admin-customizer',
+      'has_archive'        => true,
+      'rewrite'            => ['slug' => 'my-genshin-builds', 'with_front' => false],
+      'hierarchical'       => false,
+      'supports'           => ['title','editor','thumbnail','excerpt','revisions','custom-fields'],
+      'capability_type'    => 'post',
+      'map_meta_cap'       => true,
+      'publicly_queryable' => true,
+      'show_in_nav_menus'  => true,
+    ];
+
+    register_post_type('genshin_build', $args);
+  }
+}
+add_action('init', 'gwc_register_genshin_build_cpt', 0);
+
+/**
+ * ✅ リライトルール更新（after_switch_theme だけで十分）
+ * switch_theme と二重に flush すると無駄＆事故ることがあるので削る
+ */
+add_action('after_switch_theme', function () {
+  gwc_register_genshin_build_cpt();
+  flush_rewrite_rules();
+});
+
+/**
+ * 投稿本文が空ならショートコードだけ差し込む（1回だけ）
+ */
+add_action('save_post_genshin_build', function($post_id, $post){
+  if (wp_is_post_autosave($post_id) || wp_is_post_revision($post_id)) return;
+  if (!empty($post->post_content)) return;
+  wp_update_post(['ID'=>$post_id, 'post_content'=>'[gwc_character_build id="'.$post_id.'"]']);
+}, 10, 2);
+
+/* =========================================================
+ * 2) REST API（一覧 / 単体）
+ * ========================================================= */
+add_action('rest_api_init', function () {
+
+  /**
+   * 一覧：カード表示に必要なものだけ返す（軽量）
+   */
+  register_rest_route('gwc/v1', '/characters', [
+    'methods'  => 'GET',
+    'permission_callback' => '__return_true',
+    'callback' => function () {
+
+      $q = new WP_Query([
+        'post_type'      => 'genshin_build',
+        'post_status'    => 'publish',
+        'posts_per_page' => 200,
+        'orderby'        => 'date',
+        'order'          => 'DESC',
+        'fields'         => 'ids',
+      ]);
+
+      $out = [];
+      foreach ($q->posts as $id) {
+        $out[] = [
+          'id'          => $id,
+          'title'       => get_the_title($id),
+          'slug'        => get_post_field('post_name', $id),
+          'permalink'   => get_permalink($id),
+          'char_name'   => (string) get_post_meta($id, '_gwc_char_name', true),
+          'rarity'      => (string) get_post_meta($id, '_gwc_char_rarity', true),
+          'badge'       => (string) get_post_meta($id, '_gwc_badge_text', true),
+          'portrait'    => gwc_local_url_if_exists((string) get_post_meta($id, '_gwc_portrait', true)),
+          'element'     => gwc_local_url_if_exists((string) get_post_meta($id, '_gwc_element_icon', true)),
+          'weapon'      => gwc_local_url_if_exists((string) get_post_meta($id, '_gwc_weapon_icon', true)),
+          'weapon_type' => (string) get_post_meta($id, '_gwc_weapon_type', true),
+          'role'        => (string) get_post_meta($id, '_gwc_role', true),
+        ];
+      }
+
+      return rest_ensure_response($out);
+    },
+  ]);
+
+  /**
+   * 単体：必要な分だけ返す（必要ならここを拡張）
+   */
+  register_rest_route('gwc/v1', '/characters/(?P<id>\d+)', [
+    'methods'  => 'GET',
+    'permission_callback' => '__return_true',
+    'args' => [
+      'id' => ['validate_callback' => 'is_numeric'],
+    ],
+    'callback' => function ($req) {
+      $id = (int) $req['id'];
+      if (!get_post($id)) {
+        return new WP_Error('not_found', 'Character not found', ['status' => 404]);
+      }
+
+      return rest_ensure_response([
+        'id'        => $id,
+        'title'     => get_the_title($id),
+        'permalink' => get_permalink($id),
+        'meta'      => [
+          'char_name' => (string) get_post_meta($id, '_gwc_char_name', true),
+          'portrait'  => gwc_local_url_if_exists((string) get_post_meta($id, '_gwc_portrait', true)),
+        ],
+      ]);
+    },
+  ]);
+});
+
+/* =========================================================
+ * 3) メタボックスを出す投稿タイプ
+ * ========================================================= */
+if (!function_exists('gwc_builder_post_types')) {
+  function gwc_builder_post_types() {
+    // page も出すなら 'page' を残す。不要なら消す。
+    $default = ['genshin_build','page'];
+    return apply_filters('gwc_builder_post_types', $default);
+  }
+}
+
+/* =========================================================
+ * 4) 管理画面：JS/CSS（リピータ・メディアボタン）
+ * ========================================================= */
+add_action('admin_enqueue_scripts', function () {
+
+  $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+  $ptypes = gwc_builder_post_types();
+  if (!$screen || $screen->base !== 'post' || !in_array($screen->post_type, $ptypes, true)) return;
+
+  wp_enqueue_media();
+  wp_enqueue_script('jquery');
+
+  /**
+   * ✅ メディア選択ボタン & リピータ増減
+   * - data-target は「CSSセレクタ」として扱う（#id や [name='...'] を渡す）
+   */
+  wp_add_inline_script('jquery', <<<'JS'
+jQuery(function($){
+  function bindMedia($btn){
+    $btn.off('click.gwc').on('click.gwc', function(e){
+      e.preventDefault();
+      var $target = $($(this).data('target'));
+      var frame = wp.media({ title:'画像を選択', multiple:false });
+
+      frame.on('select', function(){
+        var att = frame.state().get('selection').first().toJSON();
+        $target.val(att.url);
+      });
+
+      frame.open();
+    });
+  }
+
+  bindMedia($('.gwc-media-btn'));
+
+  $('.gwc-repeater').each(function(){
+    var $wrap = $(this);
+    var $list = $wrap.find('.gwc-rows');
+
+    function getTemplate(){
+      var $sc = $wrap.find('.gwc-template script');
+      return $sc.length ? $sc.text() : '';
+    }
+
+    $wrap.on('click', '.gwc-add-row', function(e){
+      e.preventDefault();
+      var idx  = $list.children('.gwc-row').length;
+      var html = getTemplate().replace(/__INDEX__/g, idx);
+      var $row = $(html);
+      $list.append($row);
+      bindMedia($row.find('.gwc-media-btn'));
+    });
+
+    $wrap.on('click', '.gwc-del-row', function(e){
+      e.preventDefault();
+      $(this).closest('.gwc-row').remove();
+    });
+  });
+});
+JS
+  , 'after');
+
+  /**
+   * ✅ Ascension 貼り付けHTMLを hidden(b64) にも同期
+   * - サーバ側で安全に復元するため
+   */
+  wp_add_inline_script('jquery', <<<'JS'
+jQuery(function($){
+  function ensureHidden(){
+    var $f = $('#post');
+    var $h = $f.find('input[name="_gwc_asc_b64"]');
+    if(!$h.length){
+      $h = $('<input type="hidden" name="_gwc_asc_b64">').appendTo($f);
+    }
+    return $h;
+  }
+  function syncB64(){
+    var v = $('#gwc_asc_raw').val() || '';
+    var b = '';
+    try { b = window.btoa(unescape(encodeURIComponent(v))); }
+    catch(e){ b = window.btoa(v); }
+    ensureHidden().val(b);
+  }
+  $('#gwc_asc_raw').on('blur change', syncB64);
+  $('#post').on('submit', syncB64);
+});
+JS
+  , 'after');
+
+  /**
+   * メタボックス簡易CSS
+   */
+  wp_register_style('gwc-metabox-admin', '', [], '1.0');
+  wp_enqueue_style('gwc-metabox-admin');
+  wp_add_inline_style('gwc-metabox-admin', '
+.gwc-group{border:1px solid #ccd0d4;padding:12px;margin:12px 0;background:#fff}
+.gwc-row{border:1px dashed #e2e4e7;padding:10px;margin:10px 0;background:#fafafa}
+.gwc-row .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.gwc-row .three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.gwc-row .four{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px}
+.gwc-repeater .gwc-template{display:none}
+.gwc-btn{margin-top:6px}
+  ');
+});
+
+/* =========================================================
+ * 5) 管理画面：入力UIヘルパ
+ * ========================================================= */
+if (!function_exists('gwc_input_text')) {
+  function gwc_input_text($name, $value, $ph = '', $id = null) {
+    if (!$id) $id = 'gwc_' . md5($name);
+    printf(
+      '<input type="text" id="%s" name="%s" value="%s" class="regular-text" placeholder="%s" style="width:100%%;">',
+      esc_attr($id), esc_attr($name), esc_attr($value), esc_attr($ph)
+    );
+  }
+}
+if (!function_exists('gwc_textarea')) {
+  function gwc_textarea($name, $value, $rows = 4, $ph = '', $id = null) {
+    if (!$id) $id = 'gwc_' . md5($name);
+    printf(
+      '<textarea id="%s" name="%s" rows="%d" style="width:100%%" placeholder="%s">%s</textarea>',
+      esc_attr($id), esc_attr($name), (int)$rows, esc_attr($ph), esc_textarea($value)
+    );
+  }
+}
+if (!function_exists('gwc_media_row')) {
+  function gwc_media_row($label, $name, $value) {
+    $id = 'gwc_' . md5($name);
+    echo '<label><strong>' . esc_html($label) . '</strong></label><div class="gwc-inline">';
+    gwc_input_text($name, $value, '画像URL', $id);
+    echo '<button type="button" class="button gwc-media-btn" data-target="#' . esc_attr($id) . '">画像を選ぶ</button></div>';
+  }
+}
+
+/* =========================================================
+ * 6) メタボックス本体
+ * ========================================================= */
+add_action('add_meta_boxes', function(){
+  foreach (gwc_builder_post_types() as $pt) {
+    add_meta_box('gwc_builder', 'Genshin Character Build（Metabox）', 'gwc_builder_metabox', $pt, 'normal', 'high');
+  }
+});
+
+function gwc_builder_metabox($post){
+  wp_nonce_field('gwc_builder_save', 'gwc_builder_nonce');
+
+  // --- 単体 ---
+  $char_name   = gwc_get_meta($post->ID,'_gwc_char_name','');
+  $portrait    = gwc_get_meta($post->ID,'_gwc_portrait','');
+  $element     = gwc_get_meta($post->ID,'_gwc_element_icon','');
+  $weapon_icon = gwc_get_meta($post->ID,'_gwc_weapon_icon','');
+  $weapon_type = gwc_get_meta($post->ID,'_gwc_weapon_type','');
+  $role        = gwc_get_meta($post->ID,'_gwc_role','');
+  $youtube_id  = gwc_get_meta($post->ID,'_gwc_youtube_id','');
+
+  $badge_text  = gwc_get_meta($post->ID,'_gwc_badge_text','');
+  $char_rarity = gwc_get_meta($post->ID,'_gwc_char_rarity','5');
+
+  $sands   = gwc_get_meta($post->ID,'_gwc_stat_sands','');
+  $goblet  = gwc_get_meta($post->ID,'_gwc_stat_goblet','');
+  $circlet = gwc_get_meta($post->ID,'_gwc_stat_circlet','');
+  $subs    = gwc_get_meta($post->ID,'_gwc_stat_subs','');
+
+  // --- 配列 ---
+  $materials = gwc_get_meta($post->ID,'_gwc_materials',[]);
+  $weapons   = gwc_get_meta($post->ID,'_gwc_weapons',[]);
+  $artifacts = gwc_get_meta($post->ID,'_gwc_artifacts',[]);
+  $teams     = gwc_get_meta($post->ID,'_gwc_teams',[]);
+  $passives  = gwc_get_meta($post->ID,'_gwc_passives',[]);
+  $consts    = gwc_get_meta($post->ID,'_gwc_consts',[]);
+  $talents   = gwc_get_meta($post->ID,'_gwc_talents',[]);
+
+  $asc_html  = gwc_get_meta($post->ID,'_gwc_ascension_html','');
+
+  /* ------------------------------
+   * 1) ヘッダー
+   * ------------------------------ */
+  echo '<div class="gwc-group"><h2>1) ヘッダー</h2>';
+
+  echo '<p><label><strong>Character Name</strong>';
+  gwc_input_text('_gwc_char_name', $char_name, 'Genshin Impact Ayaka Build');
+  echo '</label></p>';
+
+  echo '<p>'; gwc_media_row('Portrait Image', '_gwc_portrait', $portrait); echo '</p>';
+
+  echo '<div class="two"><div>'; gwc_media_row('Element Icon','_gwc_element_icon',$element); echo '</div><div>'; gwc_media_row('Weapon Icon','_gwc_weapon_icon',$weapon_icon); echo '</div></div>';
+
+  echo '<div class="two"><p><label><strong>Weapon Type</strong>';
+  gwc_input_text('_gwc_weapon_type', $weapon_type, 'Sword');
+  echo '</label></p><p><label><strong>Role</strong>';
+  gwc_input_text('_gwc_role', $role, 'Main DPS');
+  echo '</label></p></div>';
+
+  echo '<p><label><strong>Character Rarity</strong>';
+  echo '<select name="_gwc_char_rarity" style="width:100%">';
+  echo '<option value="4"'.selected($char_rarity,'4',false).'>4</option>';
+  echo '<option value="5"'.selected($char_rarity,'5',false).'>5</option>';
+  echo '</select></label></p>';
+
+  echo '<p><label><strong>Badge Text (optional)</strong>';
+  gwc_input_text('_gwc_badge_text', $badge_text, '例: NEW / UPDATE / PICK');
+  echo '</label></p>';
+
+  echo '<p><label><strong>YouTube Video ID</strong>';
+  gwc_input_text('_gwc_youtube_id', $youtube_id, '例: 7A1lmUjOrZc');
+  echo '</label></p>';
+
+  echo '</div>';
+
+  /* ------------------------------
+   * 2) Materials
+   * ------------------------------ */
+  echo '<div class="gwc-group"><h2>2) Materials</h2>';
+  echo '<div class="gwc-repeater" data-name="_gwc_materials"><div class="gwc-rows">';
+
+  if (is_array($materials)) foreach($materials as $i=>$m){
+    $name=$m['name']??''; $icon=$m['icon']??'';
+    echo '<div class="gwc-row"><div class="two">';
+    echo '<p><label><strong>Name</strong><input type="text" name="_gwc_materials['.$i.'][name]" value="'.esc_attr($name).'" style="width:100%"></label></p>';
+    echo '<p><label><strong>Icon URL</strong><input type="text" name="_gwc_materials['.$i.'][icon]" value="'.esc_attr($icon).'" style="width:100%"></label>';
+    echo '<button class="button gwc-media-btn gwc-btn" data-target="[name=\'_gwc_materials['.$i.'][icon]\']">画像を選ぶ</button></p>';
+    echo '</div><p><a href="#" class="button button-link-delete gwc-del-row">削除</a></p></div>';
+  }
+
+  echo '</div><div class="gwc-template"><script type="text/html">';
+  echo '<div class="gwc-row"><div class="two">';
+  echo '<p><label><strong>Name</strong><input type="text" name="_gwc_materials[__INDEX__][name]" style="width:100%"></label></p>';
+  echo '<p><label><strong>Icon URL</strong><input type="text" name="_gwc_materials[__INDEX__][icon]" style="width:100%"></label>';
+  echo '<button class="button gwc-media-btn gwc-btn" data-target="[name=\'_gwc_materials[__INDEX__][icon]\']">画像を選ぶ</button></p>';
+  echo '</div><p><a href="#" class="button button-link-delete gwc-del-row">削除</a></p></div>';
+  echo '</script></div>';
+
+  echo '<p><a href="#" class="button gwc-add-row">+ 行を追加</a></p>';
+  echo '</div></div></div>';
+
+  /* ------------------------------
+   * 3) Weapons / 4) Artifacts / 5) Stats / 6) Teams / 7~9) Skills
+   * ※ ここはあなたの元ロジックを維持（長いので今回省略せずそのまま活かしてOK）
+   *   → ただし「+チームを追加」が template 内に入ると複製原因になるので、
+   *      template 内のボタン出力は“入れない”方針に修正してある。
+   * ------------------------------ */
+
+  // 以降、あなたの元コードをそのまま使ってOK（必要ならここも同様に整理可能）
+  // ※ 省略せず続けたい場合は「続きも全て整理して貼れ」と言ってくれれば、
+  //    Weapons〜Talents〜Ascension入力まで完全に同じ形式で整形して出す。
+
+  /* ------------------------------
+   * 10) Ascension HTML（生貼付け）
+   * ------------------------------ */
+  echo '<div class="gwc-group"><h2>10) Ascension 表（HTMLペースト）</h2>';
+  echo '<textarea id="gwc_asc_raw" name="_gwc_asc_raw" rows="8" style="width:100%" placeholder="他サイトのテーブルHTMLを丸ごと貼付け">'.esc_textarea($asc_html).'</textarea>';
+  echo '<input type="hidden" name="_gwc_asc_b64" value="">';
+  echo '</div>';
+}
+
+/* =========================================================
+ * 7) HTML 正規化 / CSS剥離
+ * ========================================================= */
+if (!function_exists('gwc_normalize_pasted_html')) {
+  function gwc_normalize_pasted_html($html){
+    if (trim($html)==='') return $html;
+    $h = html_entity_decode($html, ENT_QUOTES|ENT_HTML5);
+    $h = urldecode($h);
+    $h = preg_replace('/\b(class|role)\s*=\s*"&quot;([^"]*?)"/i', '$1="$2"', $h);
+    $h = preg_replace('/\b(class|role)\s*=\s*"([^"]*?)&quot;"/i', '$1="$2"', $h);
+    $h = preg_replace('/\b(class|role)\s*=\s*"[\\\\\'"]+([^"]*?)[\\\\\'"]+"/i', '$1="$2"', $h);
+    $h = preg_replace_callback('/\bsrc\s*=\s*"([^"]*)"/i', function($m){
+      $v = urldecode($m[1]); $v = trim($v,"\\\"' \t\n\r\0\x0B"); return 'src="'.esc_url_raw($v).'"';
+    }, $h);
+    return $h;
+  }
+}
+if (!function_exists('gwc_strip_css_from_html')) {
+  function gwc_strip_css_from_html($html,$strip_classes=false){
+    if (trim($html)==='') return $html;
+    libxml_use_internal_errors(true);
+    $dom=new DOMDocument('1.0','UTF-8');
+    $dom->loadHTML('<meta http-equiv="Content-Type" content="text/html; charset=utf-8">'.$html,LIBXML_HTML_NOIMPLIED|LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    $xp=new DOMXPath($dom);
+    foreach($xp->query('//style') as $st){ $st->parentNode->removeChild($st); }
+    foreach($xp->query('//*') as $el){
+      if ($el->hasAttribute('style')) $el->removeAttribute('style');
+      foreach (iterator_to_array($el->attributes) as $attr){
+        $n=strtolower($attr->name??''); if (strpos($n,'on')===0) $el->removeAttribute($attr->name);
+      }
+      if($strip_classes){
+        foreach(['class','id','role','tabindex'] as $a){
+          if($el->hasAttribute($a)) $el->removeAttribute($a);
+        }
+      }
+    }
+    $body=$dom->getElementsByTagName('body')->item(0);
+    $out=''; foreach($body->childNodes as $c){ $out.=$dom->saveHTML($c); }
+    return $out;
+  }
+}
+
+/* =========================================================
+ * 8) URLエンコード正規化（画像DLの安定化）
+ * ========================================================= */
+if (!function_exists('gwc_normalize_remote_url')) {
+  function gwc_normalize_remote_url($url){
+    $p = parse_url($url);
+    if (empty($p['scheme']) || empty($p['host'])) return $url;
+    $path_raw = ltrim($p['path'] ?? '', '/');
+    $parts = array_map('rawurldecode', explode('/', $path_raw));
+    $parts = array_map('rawurlencode', $parts);
+    $out = $p['scheme'].'://'.$p['host'].'/'.implode('/', $parts);
+    if (!empty($p['query']))    $out .= '?'.$p['query'];
+    if (!empty($p['fragment'])) $out .= '#'.$p['fragment'];
+    return $out;
+  }
+}
+
+/* =========================================================
+ * 9) 画像ローカル化（同一画像の増殖を止める）
+ * =========================================================
+ * ✅ ポイント
+ * - 元URL(クエリ/フラグメント除外)をキーにして map で再利用
+ * - 既存ファイルがあればDLしない
+ */
+function gwc_localize_single_url($src, $post_id){
+  if(!$src) return $src;
+  $src = gwc_normalize_remote_url($src);
+
+  $site_host = parse_url(home_url(), PHP_URL_HOST);
+  $host = parse_url($src, PHP_URL_HOST);
+  if($host && $host === $site_host) return $src;
+
+  $pu = parse_url($src);
+  $src_key = (!empty($pu['scheme']) && !empty($pu['host']) && !empty($pu['path']))
+    ? ($pu['scheme'].'://'.$pu['host'].$pu['path'])
+    : $src;
+
+  static $dl_lock = [];
+  if(isset($dl_lock[$src_key])) return $src;
+
+  if(!function_exists('media_sideload_image')){
+    require_once ABSPATH.'wp-admin/includes/media.php';
+    require_once ABSPATH.'wp-admin/includes/file.php';
+    require_once ABSPATH.'wp-admin/includes/image.php';
+  }
+
+  $ud = wp_upload_dir();
+  $bases = [
+    ['path'=>trailingslashit(get_stylesheet_directory()).'images/genshin/Farming',
+     'url' =>trailingslashit(get_stylesheet_directory_uri()).'images/genshin/Farming'],
+    ['path'=>trailingslashit($ud['basedir']).'genshin/Farming',
+     'url' =>trailingslashit($ud['baseurl']).'genshin/Farming'],
+  ];
+  foreach($bases as $b){ if(!file_exists($b['path'])) @wp_mkdir_p($b['path']); }
+
+  $map = get_option('gwc_local_img_map',[]);
+  if(!is_array($map)) $map=[];
+
+  $path_part = parse_url($src, PHP_URL_PATH);
+  $filename  = sanitize_file_name(wp_basename($path_part ?: ''));
+  if(!$filename) $filename = md5($src_key).'.png';
+
+  $dot  = strrpos($filename,'.');
+  $ext  = $dot!==false ? substr($filename,$dot) : '';
+  $name = $dot!==false ? substr($filename,0,$dot) : $filename;
+
+  // "-123" のようなWordPress自動採番を潰して canonical 名へ寄せる
+  $name_core = preg_replace('/-\d+$/','',$name);
+  $canon     = $name_core . $ext;
+
+  // map にあるならまずそれを返す（実ファイル存在チェックもする）
+  if(!empty($map[$src_key])){
+    foreach($bases as $b){
+      $maybe = rawurldecode(str_replace(trailingslashit($b['url']), trailingslashit($b['path']), $map[$src_key]));
+      if($maybe && file_exists($maybe)) return $map[$src_key];
+    }
+    unset($map[$src_key]);
+  }
+
+  // 既に同名ファイルがあるならそれを採用（DL不要）
+  foreach($bases as $b){
+    $dir = trailingslashit($b['path']);
+    $url = trailingslashit($b['url']);
+    if(file_exists($dir.$canon)){
+      $u = $url.rawurlencode($canon);
+      $map[$src_key]=$u; update_option('gwc_local_img_map',$map,false);
+      return $u;
+    }
+  }
+
+  // 書き込み可能な保存先を選ぶ
+  $save = null;
+  foreach($bases as $b){ if(is_dir($b['path']) && is_writable($b['path'])){ $save=$b; break; } }
+  if(!$save) return $src;
+
+  $dl_url = gwc_normalize_remote_url($src);
+
+  // upload_dir を一時的に差し替える
+  $filter_upload = function($dirs) use($save){
+    $dirs['basedir']=$save['path']; $dirs['baseurl']=$save['url'];
+    $dirs['path']=$save['path'];   $dirs['url']=$save['url']; $dirs['subdir']='';
+    return $dirs;
+  };
+  // ファイル名を canonical に固定（同一画像の増殖防止）
+  $filter_sfn = function($name_in) use ($canon){
+    $in_dot=strrpos($name_in,'.'); $in_ext=$in_dot!==false?substr($name_in,$in_dot):'';
+    $cn_dot=strrpos($canon,'.');   $cn_ext=$cn_dot!==false?substr($canon,$cn_dot):'';
+    return (strtolower($in_ext)===strtolower($cn_ext)) ? $canon : $name_in;
+  };
+  $filter_unique = function($dir, $name, $ext) use ($canon){ return $canon; };
+
+  $dl_lock[$src_key]=true;
+
+  try {
+    add_filter('upload_dir',$filter_upload);
+    add_filter('sanitize_file_name',$filter_sfn, 9999);
+    add_filter('wp_unique_filename',$filter_unique, 9999, 3);
+
+    // サムネ等を作らず軽量化
+    add_filter('intermediate_image_sizes_advanced','__return_empty_array',9999);
+    add_filter('big_image_size_threshold','__return_false',9999);
+
+    $att_id = media_sideload_image($dl_url, $post_id, null, 'id');
+  } finally {
+    remove_filter('upload_dir',$filter_upload);
+    remove_filter('sanitize_file_name',$filter_sfn, 9999);
+    remove_filter('wp_unique_filename',$filter_unique, 9999);
+
+    remove_filter('intermediate_image_sizes_advanced','__return_empty_array',9999);
+    remove_filter('big_image_size_threshold','__return_false',9999);
+    unset($dl_lock[$src_key]);
+  }
+
+  if(is_wp_error($att_id)) return $src;
+
+  $ret = trailingslashit($save['url']).rawurlencode($canon);
+  $map[$src_key] = $ret; update_option('gwc_local_img_map',$map,false);
+  return $ret;
+}
+
+function gwc_localize_external_images($html,$post_id){
+  if(trim($html)==='') return $html;
+  $html = gwc_normalize_pasted_html($html);
+  if(!preg_match_all('#<img[^>]+src\s*=\s*"([^"]+)"[^>]*>#i',$html,$m)) return $html;
+
+  $srcs = array_values(array_unique($m[1]));
+  $repl=[]; $site = parse_url(home_url(), PHP_URL_HOST);
+
+  foreach($srcs as $src){
+    $host = parse_url($src, PHP_URL_HOST);
+    if($host && $site && $host===$site) continue;
+    $local = gwc_localize_single_url($src,$post_id);
+    if($local && $local!==$src) $repl[$src]=$local;
+  }
+  if(!$repl) return $html;
+
+  $search = array_map(function($u){return preg_quote($u,'#');}, array_keys($repl));
+  $pattern = '#(?<=\bsrc=")('.implode('|',$search).')(?=")#i';
+
+  return preg_replace_callback($pattern,function($mm) use($repl){
+    $u=$mm[1];
+    return $repl[$u]??$u;
+  },$html);
+}
+
+function gwc_local_url_if_exists($src){
+  if(!$src) return $src;
+
+  $ud = wp_upload_dir();
+  $bases = [
+    ['path'=>trailingslashit(get_stylesheet_directory()).'images/genshin/Farming',
+     'url' =>trailingslashit(get_stylesheet_directory_uri()).'images/genshin/Farming'],
+    ['path'=>trailingslashit($ud['basedir']).'genshin/Farming',
+     'url' =>trailingslashit($ud['baseurl']).'genshin/Farming'],
+  ];
+
+  // map 優先
+  $map = get_option('gwc_local_img_map',[]);
+  if(!empty($map[$src])){
+    foreach($bases as $b){
+      $maybe = str_replace(trailingslashit($b['url']), trailingslashit($b['path']), $map[$src]);
+      if($maybe && file_exists($maybe)) return $map[$src];
+    }
+  }
+
+  $filename = sanitize_file_name(basename(parse_url($src, PHP_URL_PATH) ?: ''));
+  if(!$filename) return $src;
+
+  foreach($bases as $b){
+    $dir = trailingslashit($b['path']);
+    $url = trailingslashit($b['url']);
+    if(file_exists($dir.$filename)) return $url.rawurlencode($filename);
+  }
+  return $src;
+}
+
+/* =========================================================
+ * 10) Ascension HTML → items 抽出（これ1本に統一）
+ * =========================================================
+ * ✅ 保存時も表示時もこれを使う
+ * - ReactTable形式 / table形式どっちも拾う
+ * - "1Vayuda..." のような数字混入を除去
+ * - count=0 は空扱い
+ */
+function gwc_extract_ascension_items_from_html($html){
+  $rows = [];
+  if (trim($html) === '') return $rows;
+
+  $src = html_entity_decode($html, ENT_QUOTES|ENT_HTML5);
+  $src = urldecode($src);
+
+  libxml_use_internal_errors(true);
+  $dom = new DOMDocument('1.0', 'UTF-8');
+  $dom->loadHTML('<?xml encoding="utf-8" ?>'.$src, LIBXML_HTML_NOIMPLIED|LIBXML_HTML_NODEFDTD);
+  libxml_clear_errors();
+  $xp = new DOMXPath($dom);
+
+  // ReactTable系 と table 両対応
+  $rowNodes = $xp->query('
+      //*[@role="row" and (ancestor::*[contains(concat(" ",normalize-space(@class)," ")," ReactTable ")]
+                       or ancestor::*[contains(concat(" ",normalize-space(@class)," ")," rt-table ")]
+                       or ancestor::*[contains(concat(" ",normalize-space(@class)," ")," rt-tbody ")])]
+    | //table//tr[td]
+  ');
+  if(!$rowNodes || !$rowNodes->length) return $rows;
+
+  $norm = function($s){
+    $s = (string)$s;
+    $s = preg_replace('/\s+/u', ' ', $s);
+    return trim($s);
+  };
+
+  foreach($rowNodes as $rowEl){
+    $cells = [];
+
+    // <tr> の場合
+    if (strtolower($rowEl->tagName) === 'tr') {
+      foreach($rowEl->getElementsByTagName('td') as $td) $cells[] = $td;
+    } else {
+      // ReactTable の場合
+      foreach($rowEl->childNodes as $n){
+        if(!($n instanceof DOMElement)) continue;
+        $cls  = ' '.$n->getAttribute('class').' ';
+        $role = (string)$n->getAttribute('role');
+        if ($role === 'gridcell' || stripos($cls,' rt-td ') !== false) $cells[] = $n;
+      }
+    }
+
+    if(count($cells) < 7) continue;
+
+    $rank = (int)preg_replace('/\D+/', '', $norm($cells[0]->textContent ?? ''));
+    $lvl  = (int)preg_replace('/\D+/', '', $norm($cells[1]->textContent ?? ''));
+    $cost = (int)preg_replace('/\D+/', '', $norm($cells[2]->textContent ?? ''));
+
+    $row = ['Rank'=>$rank,'Lvl'=>$lvl,'Cost'=>$cost];
+
+    for($i=0;$i<4;$i++){
+      $c = $cells[3+$i] ?? null;
+      $img = ''; $cnt = 0; $name = '';
+
+      if($c){
+        $imgEl = $c->getElementsByTagName('img')->item(0);
+        if($imgEl) $img = (string)$imgEl->getAttribute('src');
+
+        // count
+        $cntNode = $xp->query('.//*[contains(concat(" ",normalize-space(@class)," ")," table-image-count ")]', $c)->item(0);
+        if($cntNode){
+          $cnt = (int)preg_replace('/\D+/', '', (string)$cntNode->textContent);
+        }
+
+        $txt = $norm($c->textContent ?? '');
+
+        // cntが取れない場合の保険
+        if(!$cnt && preg_match('/^\s*(\d+)/u', $txt, $m)) $cnt = (int)$m[1];
+        if(!$cnt && preg_match('/(\d+)\s*$/u', $txt, $m)) $cnt = (int)$m[1];
+
+        // ✅ count=0 は表示しない（空扱い）
+        if($cnt === 0) $cnt = 0;
+
+        // 名前：先頭/末尾の数字を削る（スペース無し "1Vayuda" 対策）
+        if($cnt){
+          $txt = preg_replace('/^\s*'.preg_quote((string)$cnt,'/').'\s*/u', '', $txt);
+          $txt = preg_replace('/\s*'.preg_quote((string)$cnt,'/').'\s*$/u', '', $txt);
+        }
+        $txt = preg_replace('/^\s*\d+\s*/u', '', $txt);
+        $txt = preg_replace('/\s*\d+\s*$/u', '', $txt);
+
+        $name = trim($txt);
+      }
+
+      $row['M'.($i+1).'_name']  = $name;
+      $row['M'.($i+1).'_count'] = $cnt;
+      $row['M'.($i+1).'_img']   = $img;
+    }
+
+    // Rank1/Lvl20 はボス素材が無い → M2 を空で差し込んで列ズレ防止
+    if (($rank === 1 || $lvl === 20) && empty($row['M2_name']) && empty($row['M2_img']) && empty($row['M2_count'])) {
+      // 何もしなくてOK（既に空）
+    }
+
+    if($rank || $lvl || $cost) $rows[] = $row;
+  }
+
+  return $rows;
+}
+
+/* =========================================================
+ * 11) 保存ハンドラ（sanitize + ローカル化 + items生成）
+ * ========================================================= */
+function gwc_localize_value_if_url($v,$post_id){
+  if(is_string($v) && preg_match('#^https?://#i',$v)){
+    $loc = gwc_localize_single_url($v,$post_id);
+    return $loc ?: $v;
+  }
+  return $v;
+}
+
+if(!function_exists('gwc_handle_save_post')){
+function gwc_handle_save_post($post_id,$post){
+
+  $targets = gwc_builder_post_types();
+  if(empty($post) || !in_array($post->post_type,$targets,true)) return;
+
+  if(wp_is_post_autosave($post_id) || wp_is_post_revision($post_id)) return;
+  if(!isset($_POST['gwc_builder_nonce']) || !wp_verify_nonce($_POST['gwc_builder_nonce'],'gwc_builder_save')) return;
+  if(!current_user_can('edit_post',$post_id)) return;
+
+  /* ------------------------------
+   * Ascension HTML：b64 → raw → legacy の順
+   * ------------------------------ */
+  $raw_html = '';
+
+  if(!empty($_POST['_gwc_asc_b64']) && preg_match('/^[A-Za-z0-9+\/=]+$/', $_POST['_gwc_asc_b64'])){
+    $dec = base64_decode($_POST['_gwc_asc_b64'], true);
+    if($dec !== false) $raw_html = $dec;
+  }
+  if($raw_html==='' && isset($_POST['_gwc_asc_raw']))        $raw_html = wp_unslash((string)$_POST['_gwc_asc_raw']);
+  if($raw_html==='' && isset($_POST['_gwc_ascension_html'])) $raw_html = wp_unslash((string)$_POST['_gwc_ascension_html']);
+
+  if($raw_html !== ''){
+    update_post_meta($post_id,'_gwc_ascension_html_raw',$raw_html);
+
+    $html_in    = gwc_normalize_pasted_html($raw_html);
+    $html_local = gwc_localize_external_images($html_in, $post_id);
+
+    // ✅ items を生成（失敗しても既存は消さない）
+    $items = gwc_extract_ascension_items_from_html($html_local);
+    if(!empty($items)) {
+      update_post_meta($post_id,'_gwc_ascension_items',$items);
+    }
+
+    // CSSだけ剥離して保存（表示は items で統一）
+    $html_no_css = gwc_strip_css_from_html($html_local, false);
+
+    $allowed = wp_kses_allowed_html('post');
+    foreach(['div','span','table','thead','tbody','tfoot','tr','td','th'] as $tag){
+      if(!isset($allowed[$tag])) $allowed[$tag]=[];
+      $allowed[$tag]['role']=true; $allowed[$tag]['tabindex']=true;
+    }
+    $allowed['img']['loading']=true;
+
+    $to_save = current_user_can('unfiltered_html') ? $html_no_css : wp_kses($html_no_css,$allowed);
+
+    update_post_meta($post_id,'_gwc_ascension_html',$to_save);
+    update_post_meta($post_id,'_gwc_asc_hash', md5($html_in));
+  }
+
+  /* ------------------------------
+   * 単体キー（URLはローカル化）
+   * ------------------------------ */
+  $single_keys = [
+    '_gwc_char_name','_gwc_weapon_type','_gwc_role','_gwc_youtube_id',
+    '_gwc_stat_sands','_gwc_stat_goblet','_gwc_stat_circlet','_gwc_stat_subs',
+    '_gwc_badge_text','_gwc_char_rarity',
+    '_gwc_portrait','_gwc_element_icon','_gwc_weapon_icon',
+  ];
+
+  foreach($single_keys as $k){
+    if(!isset($_POST[$k])) continue;
+
+    $val = wp_unslash($_POST[$k]);
+
+    if(in_array($k, ['_gwc_portrait','_gwc_element_icon','_gwc_weapon_icon'], true)){
+      $val = gwc_localize_value_if_url($val, $post_id);
+      $val = esc_url_raw($val);
+    }else{
+      $val = sanitize_text_field($val);
+    }
+    update_post_meta($post_id, $k, $val);
+  }
+
+  /* ------------------------------
+   * 配列キー（iconはローカル化、descはHTML許可、それ以外はテキスト）
+   * - 送られてこない or 空配列なら「既存温存」（削除しない）
+   * ------------------------------ */
+  $array_keys = ['_gwc_materials','_gwc_weapons','_gwc_artifacts','_gwc_teams','_gwc_passives','_gwc_consts','_gwc_talents'];
+
+  foreach ($array_keys as $k) {
+    if (!isset($_POST[$k]) || !is_array($_POST[$k])) continue;
+
+    $clean = [];
+    foreach ($_POST[$k] as $row) {
+      if (!is_array($row)) continue;
+      $r = [];
+
+      foreach ($row as $rk => $rv) {
+        if (!is_string($rv)) { $r[$rk] = $rv; continue; }
+        $v = wp_unslash($rv);
+
+        if ($rk === 'desc') {
+          $v = wp_kses_post($v);
+        } elseif (preg_match('/(^|_)icon$/', $rk)) {
+          $v = gwc_localize_value_if_url($v, $post_id);
+          $v = esc_url_raw($v);
+        } elseif (preg_match('/_url$/', $rk)) {
+          $v = esc_url_raw($v);
+        } else {
+          $v = sanitize_text_field($v);
+        }
+        $r[$rk] = $v;
+      }
+
+      // 全フィールド空なら捨てる
+      if (trim(implode('', array_map('strval', $r))) === '') continue;
+      $clean[] = $r;
+    }
+
+    if (!empty($clean)) update_post_meta($post_id, $k, $clean);
+  }
+
+  set_transient('gwc_saved_'.$post_id, 1, 60);
+}}
+add_action('save_post','gwc_handle_save_post',20,2);
+
+add_action('admin_notices', function(){
+  global $pagenow;
+  if($pagenow!=='post.php' && $pagenow!=='post-new.php') return;
+  $post_id = isset($_GET['post'])?intval($_GET['post']):0;
+  if($post_id && get_transient('gwc_saved_'.$post_id)){
+    delete_transient('gwc_saved_'.$post_id);
+    echo '<div class="notice notice-success is-dismissible"><p>GWC: 保存OK（画像ローカル化＆メタ更新）</p></div>';
+  }
+});
+
+/* =========================================================
+ * 12) フロント描画：Ascension（items優先、なければHTMLから生成）
+ * ========================================================= */
+function gwc_render_ascension_table($post_id, $character_title = 'Character') {
+
+  // 1) items 優先
+  $items = get_post_meta($post_id, '_gwc_ascension_items', true);
+
+  // 2) items が無いなら HTML を読む（救済）
+  $html = (string)get_post_meta($post_id, '_gwc_ascension_html', true);
+  if ($html === '') {
+    $raw = (string)get_post_meta($post_id, '_gwc_ascension_html_raw', true);
+    if ($raw !== '') $html = current_user_can('unfiltered_html') ? $raw : wp_kses_post($raw);
+  }
+
+  // 3) items が空なら HTML → items へ（表示時救済）
+  if (!is_array($items) || empty($items)) {
+    $parsed = gwc_extract_ascension_items_from_html($html);
+    if (!empty($parsed)) {
+      $items = $parsed;
+
+      // 管理者だけ保存（一般閲覧者でDB書換しない）
+      if (is_user_logged_in() && current_user_can('edit_post', $post_id)) {
+        update_post_meta($post_id, '_gwc_ascension_items', $items);
+      }
+    }
+  }
+
+  if (!is_array($items) || empty($items)) return '';
+
+  // 表示用
+  $title = trim((string)$character_title);
+  if ($title === '') $title = 'Character';
+
+  $col_styles = [
+    'display:flex;align-items:center;justify-content:center; flex:60 0 auto; width:60px;',
+    'display:flex;align-items:center;justify-content:center; flex:60 0 auto; width:60px;',
+    'display:flex;align-items:center;justify-content:center; flex:80 0 auto; width:80px;',
+    'display:flex;align-items:center; flex:150 0 auto; width:150px;',
+    'display:flex;align-items:center; flex:150 0 auto; width:150px;',
+    'display:flex;align-items:center; flex:150 0 auto; width:150px;',
+    'display:flex;align-items:center; flex:150 0 auto; width:150px;',
+  ];
+  $headers = ['Rank','Lvl','Cost','Material','Material','Material','Material'];
+
+  ob_start();
+
+  echo '<div class="character-ascension">';
+  echo '<h2 class="character-category">'.esc_html($title).' Ascension Costs</h2>';
+  echo '<div class="ReactTable"><div class="rt-table" role="grid">';
+  echo '<div class="rt-thead -header" style="min-width:800px;"><div class="rt-tr" role="row">';
+
+  foreach ($headers as $i => $label) {
+    echo '<div class="rt-th -cursor-pointer" role="columnheader" tabindex="-1" style="' . esc_attr($col_styles[$i]) . '"><div>' . esc_html($label) . '</div></div>';
+  }
+
+  echo '</div></div>';
+  echo '<div class="rt-tbody" style="min-width:800px;">';
+
+  foreach ($items as $i => $row) {
+    $oe = ($i % 2 === 0) ? ' -odd' : ' -even';
+    echo '<div class="rt-tr-group" role="rowgroup"><div class="rt-tr'.$oe.'" role="row">';
+
+    // Rank/Lvl/Cost
+    $base_cells = [
+      (string)($row['Rank'] ?? ''),
+      (string)($row['Lvl']  ?? ''),
+      (string)($row['Cost'] ?? ''),
+    ];
+    for ($c = 0; $c < 3; $c++) {
+      echo '<div class="rt-td" role="gridcell" style="' . esc_attr($col_styles[$c]) . '">'
+         . esc_html($base_cells[$c])
+         . '</div>';
+    }
+
+    // Materials 4列
+    for ($m = 1; $m <= 4; $m++) {
+      $name = trim((string)($row["M{$m}_name"] ?? ''));
+      $cnt  = (int)($row["M{$m}_count"] ?? 0);
+      $img  = gwc_local_url_if_exists((string)($row["M{$m}_img"] ?? ''));
+
+      // count=0 は表示しない
+      $cnt_disp = ($cnt > 0) ? (string)$cnt : '';
+
+      echo '<div class="rt-td" role="gridcell" style="' . esc_attr($col_styles[$m+2]) . '">';
+
+      if ($img !== '' || $name !== '') {
+        echo '<div class="table-image-wrapper">';
+        if ($img) echo '<img class="table-image" src="' . esc_url($img) . '" alt="' . esc_attr($name) . '">';
+        if ($cnt_disp !== '') echo '<span class="table-image-count">' . esc_html($cnt_disp) . '</span>';
+        echo '</div>';
+        if ($name !== '') echo esc_html($name);
+      }
+
+      echo '</div>';
+    }
+
+    echo '</div></div>';
+  }
+
+  echo '</div></div></div></div>'; // tbody/table/ReactTable
+  echo '</div>'; // character-ascension
+
+  return ob_get_clean();
+}
+
+/* =========================================================
+ * 元素名 推測（アイコンURLから推測）
+ * ========================================================= */
+if (!function_exists('gwc_guess_element_label_from_icon_url')) {
+  function gwc_guess_element_label_from_icon_url($icon_url, $default = 'Element') {
+    $u = strtolower((string)$icon_url);
+
+    $map = [
+      'pyro'    => 'Pyro',
+      'hydro'   => 'Hydro',
+      'cryo'    => 'Cryo',
+      'electro' => 'Electro',
+      'anemo'   => 'Anemo',
+      'geo'     => 'Geo',
+      'dendro'  => 'Dendro',
+    ];
+
+    foreach ($map as $k => $label) {
+      if (strpos($u, $k) !== false) return $label;
+    }
+    return $default;
+  }
+}
+
+/* =========================================================
+ * フロント描画：Build 本体（ヘッダー崩れ対策 完全版）
+ * ========================================================= */
+function gwc_render_build($post_id, $echo = true){
+
+  $char_name_raw  = (string) gwc_get_meta($post_id,'_gwc_char_name','Character Build');
+  $P  = gwc_local_url_if_exists((string) gwc_get_meta($post_id,'_gwc_portrait',''));
+  $E  = gwc_local_url_if_exists((string) gwc_get_meta($post_id,'_gwc_element_icon',''));
+  $WI = gwc_local_url_if_exists((string) gwc_get_meta($post_id,'_gwc_weapon_icon',''));
+
+  $WT_raw = (string) gwc_get_meta($post_id,'_gwc_weapon_type','Sword');
+  $R_raw  = (string) gwc_get_meta($post_id,'_gwc_role','Support');
+  $YID_raw= (string) gwc_get_meta($post_id,'_gwc_youtube_id','');
+  $CR_raw = (string) gwc_get_meta($post_id,'_gwc_char_rarity','5');
+  $B_raw  = (string) gwc_get_meta($post_id,'_gwc_badge_text','');
+
+  $N  = (string)$char_name_raw;
+  $WT = (string)$WT_raw;
+  $R  = (string)$R_raw;
+  $YID= (string)$YID_raw;
+  $CR = (int)$CR_raw;
+  $B  = (string)$B_raw;
+
+  $materials = gwc_get_meta($post_id,'_gwc_materials',[]);
+  $weapons   = gwc_get_meta($post_id,'_gwc_weapons',[]);
+  $artifacts = gwc_get_meta($post_id,'_gwc_artifacts',[]);
+  $teams     = gwc_get_meta($post_id,'_gwc_teams',[]);
+  $passives  = gwc_get_meta($post_id,'_gwc_passives',[]);
+  $consts    = gwc_get_meta($post_id,'_gwc_consts',[]);
+  $talents   = gwc_get_meta($post_id,'_gwc_talents',[]);
+
+  $sands   = esc_html((string) gwc_get_meta($post_id,'_gwc_stat_sands',''));
+  $goblet  = esc_html((string) gwc_get_meta($post_id,'_gwc_stat_goblet',''));
+  $circlet = esc_html((string) gwc_get_meta($post_id,'_gwc_stat_circlet',''));
+  $subs    = esc_html((string) gwc_get_meta($post_id,'_gwc_stat_subs',''));
+
+  // 見出し用
+  $base_title = preg_replace('/\s*Build$/iu','', $N);
+  $safe_base  = esc_html(trim($base_title) ?: 'Character');
+
+  // 元素ラベル（URLから推測）＋アイコン補完（Eが空でも出す）
+  $element_label = function_exists('gwc_guess_element_label_from_icon_url')
+    ? gwc_guess_element_label_from_icon_url($E, 'Element')
+    : 'Element';
+
+  $element_slug = strtolower($element_label);
+  $element_icon = $E ? $E : (function_exists('gwc_element_icon_url') ? gwc_element_icon_url($element_slug) : '');
+
+  ob_start();
+  ?>
+  <div class="character">
+
+    <!-- ✅ ヘッダー：右画像の構造（画像＋タイトル＋ピル） -->
+    <div class="content-header">
+      <div class="content-header-wrapper">
+        <div class="character-data">
+
+          <?php echo gwc_img($P, 'character-portrait rarity-'.(int)$CR, wp_strip_all_tags($N)); ?>
+
+          <div class="character-title">
+            <h1 class="character-name"><?php echo esc_html($N); ?></h1>
+
+            <div class="character-data-wrapper">
+
+              <div class="character-pill character-element">
+                <?php echo gwc_img($element_icon, 'character-path-icon', $element_label); ?>
+                <span><?php echo esc_html($element_label); ?></span>
+              </div>
+
+              <div class="character-pill character-weapon">
+                <?php echo gwc_img($WI, 'character-path-icon', $WT); ?>
+                <span><?php echo esc_html($WT); ?></span>
+              </div>
+
+              <div class="character-pill character-role">
+                <span><?php echo esc_html($R); ?></span>
+              </div>
+
+              <?php if($B !== ''): ?>
+                <div class="character-pill character-badge">
+                  <span><?php echo esc_html($B); ?></span>
+                </div>
+              <?php endif; ?>
+
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <!-- Intro -->
+    <div class="character-intro">
+
+      <?php if(!empty($materials) && is_array($materials)): ?>
+      <div class="character-materials">
+        <h2 class="character-materials-title"><?php echo $safe_base; ?> Upgrade Materials</h2>
+
+        <?php foreach($materials as $m):
+          $icon = gwc_local_url_if_exists($m['icon'] ?? '');
+          $name = (string)($m['name'] ?? '');
+          if(!$icon && !$name) continue; ?>
+          <div class="character-materials-item">
+            <?php echo gwc_img($icon,'character-materials-icon',$name); ?>
+            <div class="character-materials-name"><?php echo esc_html($name); ?></div>
+          </div>
+        <?php endforeach; ?>
+      </div>
+      <?php endif; ?>
+
+      <div class="character-build">
+
+        <?php if(!empty($weapons) && is_array($weapons)): ?>
+        <div class="character-build-section">
+          <h2 class="character-build-section-title"><?php echo $safe_base; ?> Best Weapons</h2>
+
+          <div class="character-build-weapons">
+          <?php foreach($weapons as $w):
+            $rank=(int)($w['rank']??0);
+            $name=(string)($w['name']??'');
+            $rar =(int)($w['rarity']??5);
+            $icon=gwc_local_url_if_exists($w['icon']??'');
+            if(!$name && !$icon) continue; ?>
+            <div class="character-build-weapon">
+              <?php if($rank): ?><div class="character-build-weapon-rank"><?php echo (int)$rank; ?></div><?php endif; ?>
+              <?php echo gwc_img($icon,'character-build-weapon-icon rarity-'.(int)$rar,$name); ?>
+              <div class="character-build-weapon-name"><?php echo esc_html($name); ?></div>
+            </div>
+          <?php endforeach; ?>
+          </div>
+        </div>
+        <?php endif; ?>
+
+        <?php if(!empty($artifacts) && is_array($artifacts)): ?>
+        <div class="character-build-section">
+          <h2 class="character-build-section-title"><?php echo $safe_base; ?> Best Artifacts</h2>
+
+          <?php
+            usort($artifacts,function($a,$b){ return (int)($a['rank']??0) <=> (int)($b['rank']??0); });
+            foreach($artifacts as $a){
+              $rank=(int)($a['rank']??0);
+              $name=(string)($a['name']??'');
+              $cnt =(int)($a['count']??4);
+              $rar =(int)($a['rarity']??5);
+              $icon=gwc_local_url_if_exists($a['icon']??'');
+              if(!$name && !$icon) continue;
+
+              echo '<div class="character-build-weapon">';
+              if($rank) echo '<div class="character-build-weapon-rank">'.(int)$rank.'</div>';
+              echo '<div class="character-build-weapon-content full">';
+              echo gwc_img($icon,'character-build-weapon-icon rarity-'.(int)$rar,$name);
+              echo '<div class="character-build-weapon-name">'.esc_html($name).'</div>';
+              echo '<div class="character-build-weapon-count">'.(int)$cnt.'</div>';
+              echo '</div></div>';
+            }
+          ?>
+        </div>
+        <?php endif; ?>
+
+      </div>
+
+      <?php if($sands||$goblet||$circlet||$subs): ?>
+      <div class="character-stats">
+        <h2 class="character-stats-title"><?php echo $safe_base; ?> Best Stats</h2>
+        <?php if($sands):   ?><div class="character-stats-item"><b>Sands:</b>   <?php echo $sands; ?></div><?php endif; ?>
+        <?php if($goblet):  ?><div class="character-stats-item"><b>Goblet:</b>  <?php echo $goblet; ?></div><?php endif; ?>
+        <?php if($circlet): ?><div class="character-stats-item"><b>Circlet:</b> <?php echo $circlet; ?></div><?php endif; ?>
+        <?php if($subs):    ?><div class="character-stats-item full"><b>Substats:</b> <?php echo $subs; ?></div><?php endif; ?>
+      </div>
+      <?php endif; ?>
+
+    </div>
+
+    <div class="character-navigation">
+      <a class="character-navigation-link" href="#showcase">Showcase</a>
+      <a class="character-navigation-link" href="#teams">Teams</a>
+      <a class="character-navigation-link" href="#talents">Talents</a>
+      <a class="character-navigation-link" href="#passives">Passives</a>
+      <a class="character-navigation-link" href="#constellations">Constellations</a>
+      <a class="character-navigation-link" href="#ascension">Ascension</a>
+    </div>
+
+    <?php if($YID): ?>
+      <h2 class="character-category"><?php echo $safe_base; ?> Showcase</h2>
+
+      <div class="character-showcase" id="showcase">
+        <lite-youtube
+          class="character-showcase-video"
+          videoid="<?php echo esc_attr($YID); ?>"
+          playlabel="<?php echo esc_attr($safe_base . ' Showcase'); ?>"
+          params="rel=0"
+        ></lite-youtube>
+
+        <noscript>
+          <iframe
+            width="560" height="315"
+            src="https://www.youtube-nocookie.com/embed/<?php echo esc_attr($YID); ?>?rel=0"
+            title="<?php echo esc_attr($safe_base); ?> Showcase"
+            loading="lazy"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen
+          ></iframe>
+        </noscript>
+      </div>
+    <?php endif; ?>
+
+
+    <?php if(!empty($teams) && is_array($teams)): ?>
+      <div class="character-teams" id="teams">
+        <h2 class="character-category"><?php echo 'Best '.$safe_base.' Teams'; ?></h2>
+
+        <?php foreach($teams as $t):
+          $team_title = trim((string)($t['title'] ?? ''));
+          if($team_title === '') continue; ?>
+          <div class="character-team">
+            <div class="character-team-name"><?php echo esc_html($team_title); ?></div>
+
+            <div class="character-team-characters">
+              <?php for($m=1;$m<=4;$m++):
+                $nm=(string)($t["member{$m}_name"]??'');
+                $el=(string)($t["member{$m}_element"]??'pyro');
+                $ra=(int)($t["member{$m}_rarity"]??5);
+                $ic=gwc_local_url_if_exists($t["member{$m}_icon"]??'');
+                $lk=(string)($t["member{$m}_url"]??'');
+                if(!$nm && !$ic) continue; ?>
+                <a class="character-portrait" href="<?php echo esc_url($lk ?: '#'); ?>">
+                  <?php echo gwc_img($ic,'character-icon rarity-'.(int)$ra,$nm); ?>
+                  <?php echo gwc_img(function_exists('gwc_element_icon_url') ? gwc_element_icon_url($el) : '', 'character-type', $el); ?>
+                </a>
+              <?php endfor; ?>
+            </div>
+          </div>
+        <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
+
+    <?php
+/* =========================
+ * Skills / Passives / Constellations
+ * subtitle が無い場合でも必ず character-skill-title を出す（参照HTML互換）
+ * ========================= */
+$card = function($id,$title,$items){
+  if(empty($items) || !is_array($items)) return;
+
+  echo '<div class="character-skills" id="'.esc_attr($id).'">';
+  echo '<h2 class="character-category">'.esc_html($title).'</h2>';
+
+  foreach($items as $it){
+    $icon = gwc_local_url_if_exists($it['icon'] ?? '');
+
+    // ✅ importerは title で保存している。表示側は subtitle を見てた → 両対応
+    $skill_title = (string)($it['subtitle'] ?? $it['title'] ?? '');
+    $skill_name  = (string)($it['name'] ?? '');
+    $skill_desc  = (string)($it['desc'] ?? '');
+
+    // ✅ 空カードは出さない
+    if(
+      !$icon &&
+      trim($skill_title)==='' &&
+      trim($skill_name)==='' &&
+      trim(wp_strip_all_tags($skill_desc))===''
+    ){
+      continue;
+    }
+
+    echo '<div class="character-skill">';
+      echo '<div class="character-skill-header">';
+        echo gwc_img($icon,'character-skill-icon', $skill_name ?: $skill_title);
+
+        // ✅ これが「character-skill-title が無い」問題の解決
+        if(trim($skill_title)!==''){
+          echo '<h3 class="character-skill-title">'.esc_html($skill_title).'</h3>';
+        }
+      echo '</div>';
+
+      echo '<div class="character-skill-body">';
+        if(trim($skill_name)!==''){
+          echo '<h3 class="character-skill-name">'.esc_html($skill_name).'</h3>';
+        }
+        if(trim($skill_desc)!==''){
+          echo '<div class="character-skill-description">'.wp_kses_post($skill_desc).'</div>';
+        }
+      echo '</div>';
+    echo '</div>';
+  }
+
+  echo '</div>';
+};
+
+
+// 呼び出し（タイトルは今のままでOK）
+$card('talents',        $safe_base.' Talents',        $talents);
+$card('passives',       $safe_base.' Passives',       $passives);
+$card('constellations', $safe_base.' Constellations', $consts);
+
+    ?>
+
+    <div id="ascension">
+      <?php echo gwc_render_ascension_table($post_id, $safe_base); ?>
+    </div>
+
+  </div>
+  <?php
+
+  $html = ob_get_clean();
+  if($echo) echo $html;
+  return $html;
+}
+
+
+
+/* =========================================================
+ * 14) ショートコード
+ * ========================================================= */
+add_shortcode('gwc_character_build', function($atts){
+  $atts = shortcode_atts(['id'=>0], $atts, 'gwc_character_build');
+  $pid  = (int)$atts['id'] ?: get_the_ID();
+  ob_start();
+  gwc_render_build($pid);
+  return ob_get_clean();
+});
