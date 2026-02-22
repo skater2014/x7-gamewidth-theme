@@ -9,3 +9,16 @@ vendor/
 *.log
 .env
 .env.*
+
+# CSS audit / temp / backup
+_backup_css/
+_backup_unused/
+_css_audit_box_issue/
+_css_audit_global/
+_css_audit_main/
+_css_audit_main_classes/
+*_analysis_report.json
+analyze_*.py
+audit_*.py
+*.bak.*
+
