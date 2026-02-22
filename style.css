@@ -3028,50 +3028,30 @@ a:focus {
    レスポンシブ対応（モバイル）
 ========================================= */
 
-/* 投稿カード（バージョン1）を縦並びに */
+/* 投稿カード / 抜粋レイアウト / モバイル表示（統合版） */
 @media screen and (max-width: 768px) {
+  /* 投稿カード（バージョン1）を縦並びに */
   .custom-post-wrapper {
+    display: flex;
     flex-direction: column;
   }
+
   .blog-thumbnail-box1,
   .content-box1 {
     flex: 1 1 100%;
     max-width: 100%;
   }
+
   .blog-post-image {
     aspect-ratio: 16 / 9; /* モバイル時は横長比率 */
   }
-}
 
-/* 抜粋レイアウト（.thumb-excerpt-wrapper）も縦並びに */
-@media screen and (max-width: 768px) {
+  /* 抜粋レイアウト（.thumb-excerpt-wrapper）も縦並びに */
   .thumb-excerpt-wrapper {
     flex-direction: column;
   }
-  /*.blog-thumbnail-box,
-  .excerpt-box {
-    flex: 1 1 100%;
-    min-width: 100%;
-  }*/
-}
 
-@media screen and (max-width: 768px) {
-  .content-box1 {
-    display: flex;
-    flex-direction: column;
-  }
-  /*.excerpt-box {
-    order: 4;
-  }*/
-}
-
-/* モバイル表示 */
-@media screen and (max-width: 768px) {
-  .custom-post-wrapper {
-    display: flex;
-    flex-direction: column;
-  }
-
+  /* 本文の並び制御 */
   .content-box1 {
     display: flex;
     flex-direction: column;
@@ -3080,15 +3060,22 @@ a:focus {
   .post-title {
     order: 1;
   }
-  .post-meta {
-    order: 3;
-  }
-  /*.excerpt-box {
-    order: 4;
-  }*/
+
   .blog-thumbnail-box1 {
     order: 2;
   }
+
+  .post-meta {
+    order: 3;
+  }
+
+  /* 必要になったら復活
+  .excerpt-box {
+    order: 4;
+    flex: 1 1 100%;
+    min-width: 100%;
+  }
+  */
 }
 
 /* ── トグル行（常時全幅） ───────────────── */
