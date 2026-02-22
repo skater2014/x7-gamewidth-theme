@@ -768,13 +768,6 @@ h6 {
   object-fit: cover;
 }
 
-/* 矢印（好みで） */
-.gw-single-slider .gw-swiper-main .swiper-button-prev,
-.gw-single-slider .gw-swiper-main .swiper-button-next {
-  /* Swiper標準の色が見づらい時だけ */
-  /* color: #fff; */
-}
-
 /* ---------- 下：サムネ ---------- */
 .gw-single-slider .gw-swiper-thumbs {
   margin-top: 10px;
@@ -901,17 +894,17 @@ body {
 }
 
 /* SNS footer header */
-.foot-socials ul {
+/*.foot-socials ul {
   list-style: none;
   padding: 0;
   margin: 0;
   display: flex;
   justify-content: center;
-}
+}*/
 
-.foot-socials li {
+/*.foot-socials li {
   margin-right: 10px;
-}
+}*/
 
 .foot-socials a {
   text-decoration: none;
@@ -925,14 +918,14 @@ body {
 }
 
 /* PCの場合のスタイル */
-@media (min-width: 768px) {
+/*@media (min-width: 768px) {
   .foot-socials ul {
     justify-content: flex-start !important;
   }
-}
+}*/
 
 /* モバイル、タブレット */
-@media (max-width: 991px) {
+/*@media (max-width: 991px) {
   .foot-socials ul {
     align-items: center;
   }
@@ -941,7 +934,7 @@ body {
     margin-right: 0;
     margin-bottom: 10px;
   }
-}
+}*/
 
 /* bodyの基本スタイル */
 body {
@@ -1043,11 +1036,6 @@ body.light-theme .my-link-white {
 /* ダークモード時のリンクの色 */
 body.dark-theme .my-link-red {
   color: var(--link-color-red);
-}
-
-/* 通常のリンクの色 */
-.my-link-black {
-  color: var(--link-color-black);
 }
 
 /* グローバルなリンクの色変数 */
@@ -2477,9 +2465,9 @@ blockquote {
   border-left: 5px solid #ddd;
 }
 
-.sidebar-comment-num {
+/*.sidebar-comment-num {
   margin-top: -20px;
-}
+}*/
 
 /****************************************
 
@@ -2635,13 +2623,13 @@ a:focus {
   }
 }
 
-.foot-socials ul {
+/*.foot-socials ul {
   list-style: none;
   padding: 0;
   margin: 0;
   display: flex;
   justify-content: center; /* 中央配置 */
-}
+/*}
 
 .foot-socials li {
   margin-right: 10px;
@@ -2649,8 +2637,7 @@ a:focus {
 
 .foot-socials a {
   text-decoration: none;
-  /*color: #333;*/
-}
+/*}
 
 /*.icon {
   width: 24px;
@@ -2664,23 +2651,23 @@ a:focus {
 }
 
 /* PCの場合のスタイル */
-@media (min-width: 768px) {
+/*@media (min-width: 768px) {
   .foot-socials ul {
     justify-content: flex-end; /* SNSアイコンは右端に配置 */
-  }
-}
+/*}
+/*}
 
 /*モバイル タブレット*/
-@media (max-width: 991px) {
+/*@media (max-width: 991px) {
   .foot-socials ul {
     align-items: center; /* 中央配置 */
-  }
+/*}*/
 
-  .foot-socials li {
+/*.foot-socials li {
     margin-right: 0;
     margin-bottom: 10px;
   }
-}
+}*/
 
 /*SNSアイコン サイドバー*/
 .sns-icon {
@@ -2846,6 +2833,83 @@ a:focus {
   }
 }
 
+/* =========================================================
+   FIX: custom-post-wrapper / content-box1 系のレスポンシブ安定化
+   （画像/動画混在でも崩れにくくする）
+========================================================= */
+
+/* 親 */
+.custom-post-wrapper {
+  display: flex;
+  gap: 20px;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: flex-start;
+  flex-wrap: wrap; /* 既存の意図を維持 */
+}
+
+/* 子（超重要：flex子のはみ出し防止） */
+.custom-post-wrapper .blog-thumbnail-box1,
+.custom-post-wrapper .content-box1,
+.custom-post-wrapper .blog-thumbnail-box,
+.custom-post-wrapper .content-box {
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* 画像/動画側（固定しすぎない） */
+.custom-post-wrapper .blog-thumbnail-box1 {
+  flex: 0 1 300px; /* 0 0 300px → 縮められるように */
+  width: 100%;
+  max-width: 300px;
+  overflow: hidden; /* ホバー演出が必要なら維持 */
+}
+
+/* 既存の .blog-thumbnail-box { height:100%; } の悪影響を打ち消す */
+.custom-post-wrapper .blog-thumbnail-box {
+  height: auto;
+}
+
+/* 本文側 */
+.custom-post-wrapper .content-box1 {
+  flex: 1 1 320px; /* min-width:300 固定より柔らかく */
+  min-width: 0; /* これが効く */
+}
+
+/* サムネ/動画の中身は必ず親幅に収める */
+.custom-post-wrapper .blog-thumbnail-box1 img,
+.custom-post-wrapper .blog-thumbnail-box1 video,
+.custom-post-wrapper .blog-thumbnail-box1 iframe,
+.custom-post-wrapper .blog-thumbnail-box img,
+.custom-post-wrapper .blog-thumbnail-box video,
+.custom-post-wrapper .blog-thumbnail-box iframe {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+/* iframe動画だけ高さが必要なら（任意） */
+/* .custom-post-wrapper .blog-thumbnail-box1 iframe { aspect-ratio: 16 / 9; height: auto; } */
+
+/* 中途半端幅〜スマホで縦積み */
+@media (max-width: 900px) {
+  .custom-post-wrapper {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .custom-post-wrapper .blog-thumbnail-box1,
+  .custom-post-wrapper .blog-thumbnail-box,
+  .custom-post-wrapper .content-box1,
+  .custom-post-wrapper .content-box {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+}
+
 /* =========================================
    投稿カード全体（.custom-post-wrapper）
 ========================================= */
@@ -2907,9 +2971,9 @@ a:focus {
   /*min-width: 250px;*/
 }
 
-.excerpt-box {
+/*.excerpt-box {
   flex: 1; /* 残りの幅を使う */
-}
+/*}
 
 /* =========================================
    サムネイル画像上にタイトルを全面表示（ホバー時）
@@ -2984,11 +3048,11 @@ a:focus {
   .thumb-excerpt-wrapper {
     flex-direction: column;
   }
-  .blog-thumbnail-box,
+  /*.blog-thumbnail-box,
   .excerpt-box {
     flex: 1 1 100%;
     min-width: 100%;
-  }
+  }*/
 }
 
 @media screen and (max-width: 768px) {
@@ -2996,9 +3060,9 @@ a:focus {
     display: flex;
     flex-direction: column;
   }
-  .excerpt-box {
+  /*.excerpt-box {
     order: 4;
-  }
+  }*/
 }
 
 /* モバイル表示 */
@@ -3019,9 +3083,9 @@ a:focus {
   .post-meta {
     order: 3;
   }
-  .excerpt-box {
+  /*.excerpt-box {
     order: 4;
-  }
+  }*/
   .blog-thumbnail-box1 {
     order: 2;
   }
@@ -3566,14 +3630,14 @@ header {
   opacity: 0.8;
 }
 
-.comment-num {
+/*.comment-num {
   white-space: nowrap;
-}
+}*/
 
-.fa-comments:before {
+/*.fa-comments:before {
   content: '\f086';
   color: #7fdbb6;
-}
+}*/
 
 /* ===== more-link-wrapper 共通 ===== */
 .more-link-wrapper {
@@ -3680,10 +3744,10 @@ header {
   white-space: nowrap;
 }
 
-.fa-comments:before {
+/*.fa-comments:before {
   content: '\f086';
   color: #7fdbb6;
-}
+}*/
 
 .more-link {
   float: right;
@@ -3761,10 +3825,6 @@ header {
 .alignright .alignnext a:hover {
   background: #ffeff7;
   color: #000;
-}
-
-.navigation a:hover {
-  /*border-left: 1px solid #ddd;*/
 }
 
 .post-author {
@@ -4457,13 +4517,6 @@ input[type='button'] {
     background-color 0.15s ease,
     box-shadow 0.15s ease,
     border-color 0.15s ease;
-}
-
-.button:hover,
-button:hover,
-input[type='submit']:hover,
-input[type='reset']:hover,
-input[type='button']:hover {
 }
 
 .button:active,
@@ -5440,9 +5493,9 @@ footer {
 }
 
 /* ソーシャルメディアアイコンの間隔調整 */
-.foot-socials ul li {
+/*.foot-socials ul li {
   margin-right: 8px;
-}
+}*/
 
 /* 990 サイズ Home Page */
 @media only screen and (max-width: 990px) {
@@ -5906,19 +5959,6 @@ footer {
   display: inline-flex;
   align-items: center;
   padding: 0 4px; /* お好みで */
-}
-
-/* ===== list-view: 追加指定なしでOK（上の共通で中央寄せ） ===== */
-#main.list-view .blog-pagination {
-}
-
-/* ===== gallery-view: 768px以上では1行専有＆最後尾へ ===== */
-@media (min-width: 768px) {
-  #main.gallery-view .blog-pagination {
-    flex: 0 0 100%; /* 1行を専有 */
-    order: 9999; /* 最後尾に移動 */
-    margin-top: 10px;
-  }
 }
 
 .blog-pagination .page-numbers.current {
@@ -6387,14 +6427,14 @@ li a {
   color: var(--link-color-white);
 }
 
-.farming-schedule {
+/*.farming-schedule {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
   width: 100%;
   margin-bottom: 0px;
-}
+}*/
 
 .farming-schedule .farming-title {
   width: 100%;
@@ -7365,25 +7405,4 @@ lite-vimeo {
   height: clamp(380px, 52vw, 520px);
   border: 0;
   border-radius: 10px;
-}
-
-/* ==============================
-   FIX: custom-post-wrapper 内だけ崩壊防止
-   ============================== */
-.custom-post-wrapper .content-box,
-.custom-post-wrapper .blog-thumbnail-box {
-  min-width: 0; /* ← これが超重要（はみ出し停止） */
-}
-
-.custom-post-wrapper {
-  flex-wrap: wrap; /* 収まらない時に下へ逃がす */
-}
-
-@media (max-width: 900px) {
-  .custom-post-wrapper {
-    flex-direction: column; /* 中途半端幅は縦積みに倒す */
-  }
-  .custom-post-wrapper .blog-thumbnail-box {
-    flex: 0 0 auto;
-  }
 }
