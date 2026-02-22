@@ -2897,10 +2897,19 @@ a:focus {
   .custom-post-wrapper {
     flex-direction: column;
     gap: 12px;
+    align-items: stretch; /* ← これ重要（幅を揃える） */
   }
 
+  /* 画像/動画側 */
   .custom-post-wrapper .blog-thumbnail-box1,
-  .custom-post-wrapper .blog-thumbnail-box,
+  .custom-post-wrapper .blog-thumbnail-box {
+    /*flex: 0 0 auto; /* 高さの変な伸縮を防ぐ */
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  /* 本文側 */
   .custom-post-wrapper .content-box1,
   .custom-post-wrapper .content-box {
     flex: 1 1 auto;
@@ -2949,7 +2958,9 @@ a:focus {
   background-repeat: no-repeat;
   background-size: cover;
   width: 100%;
-  /*aspect-ratio: 4 / 3; /* 画像サイズ向けの比率　デスクトップ時の縦横比 */
+  /* 旧案（画像サイズ向けの比率 / デスクトップ時の縦横比）
+     aspect-ratio: 4 / 3;
+   */
   aspect-ratio: 16 / 9; /* 動画サイズに統一 */
 
   position: relative;
@@ -2960,20 +2971,41 @@ a:focus {
    抜粋レイアウト（.thumb-excerpt-wrapper）
 ========================================= */
 
+/* =========================================
+   抜粋レイアウト（.thumb-excerpt-wrapper）
+========================================= */
+
 .thumb-excerpt-wrapper {
   display: flex;
   gap: 20px;
   align-items: flex-start;
+  min-width: 0; /* ← flex孫のはみ出し連鎖を止める */
 }
 
+
+
+/* excerpt overflow fix */
+.thumb-excerpt-wrapper,
+.thumb-excerpt-wrapper .blog-thumbnail-box,
+.thumb-excerpt-wrapper .excerpt-box {
+  min-width: 0;
+}
 .blog-thumbnail-box {
   flex: 0 0 35%; /* サムネイル幅 */
+  min-width: 0;
   /*min-width: 250px;*/
 }
 
-/*.excerpt-box {
-  flex: 1; /* 残りの幅を使う */
-/*}
+.excerpt-box {
+  flex: 1 1 0%;
+  min-width: 0; /* ← これが超重要（抜粋はみ出し対策） */
+}
+
+/* 長い英字/URLでのはみ出し対策（必要なら） */
+.excerpt-box p {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 
 /* =========================================
    サムネイル画像上にタイトルを全面表示（ホバー時）
@@ -3086,7 +3118,7 @@ a:focus {
 }
 
 /* モバイルはトグル非表示（任意） */
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .view-toggle-bar {
     display: none;
   }

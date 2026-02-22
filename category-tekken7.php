@@ -1,4 +1,5 @@
 <?php
+
 /**
  * category-tekken7.php（または該当テンプレ）修正版：全部入り（共通ページャ対応）
  *
@@ -19,6 +20,15 @@
  */
 
 get_header();
+
+/** view（list/grid） */
+$view_param = (isset($_GET['view']) && $_GET['view'] === 'grid') ? 'grid' : 'list';
+$view_class = ($view_param === 'grid') ? 'gallery-view' : 'list-view';
+
+/** 検索キーワード（s） */
+$kw = get_search_query();
+/** 検索中は広告OFF（必要なら） */
+$show_ads = (trim((string)$kw) === '');
 
 /** ページング */
 $paged = max(1, (int) get_query_var('paged', 1));
@@ -47,7 +57,20 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
 }
 
 ?>
-<div id="main" data-gw-module="live-search">
+<div id="main" class="<?php echo esc_attr($view_class); ?>" data-gw-module="live-search">
+
+
+
+  <!-- 表示切替UI -->
+  <div class="view-toggle-bar">
+    <span class="view-toggle-control">
+      <input id="view-list" class="view-toggle-radio" type="radio" name="view" value="list" <?php checked($view_param, 'list'); ?>>
+      <label for="view-list" class="view-toggle-label">List</label>
+
+      <input id="view-grid" class="view-toggle-radio" type="radio" name="view" value="grid" <?php checked($view_param, 'grid'); ?>>
+      <label for="view-grid" class="view-toggle-label">Gallery</label>
+    </span>
+  </div>
 
   <?php
   // ✅カテゴリが見つからない場合
@@ -71,7 +94,7 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
       while ($tekken7_query->have_posts()) :
         $tekken7_query->the_post();
         $post_counter++;
-        ?>
+  ?>
 
         <div id="post-<?php the_ID(); ?>" <?php post_class('custom-post-wrapper'); ?>>
           <div class="content-box">
@@ -83,10 +106,14 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
 
             <!-- 投稿メタ -->
             <p class="post-meta">
-              <svg class="icon icon-clock"><use xlink:href="#icon-clock"></use></svg>
+              <svg class="icon icon-clock">
+                <use xlink:href="#icon-clock"></use>
+              </svg>
               <span class="post-date"><?php the_time(get_option('date_format')); ?></span>
 
-              <svg class="icon icon-price-tags"><use xlink:href="#icon-price-tags"></use></svg>
+              <svg class="icon icon-price-tags">
+                <use xlink:href="#icon-price-tags"></use>
+              </svg>
               <span class="category"><?php echo do_shortcode('[category_taxonomy_links]'); ?></span>
 
               <span class="sidebar-comment-num">
@@ -162,18 +189,22 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
          */
         ?>
         <?php if ($post_counter % 3 === 0) : ?>
-          <div class="ads-container" style="margin: 30px 0;">
+          <div class="ads-container gw-only-list" style="margin: 30px 0;" data-gw-ad="list" data-gw-ad-after="<?php echo (int)$post_counter; ?>">
             <ins class="adsbygoogle"
-                 style="display:block"
-                 data-ad-format="fluid"
-                 data-ad-layout-key="-fd+4p+bc-bu-gm"
-                 data-ad-client="ca-pub-9458790149381361"
-                 data-ad-slot="3704037139"></ins>
-            <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
+              style="display:block"
+              data-ad-format="fluid"
+              data-ad-layout-key="-fd+4p+bc-bu-gm"
+              data-ad-client="ca-pub-9458790149381361"
+              data-ad-slot="3704037139"></ins>
+            <?php if ($view_param === 'list') : ?>
+              <script>
+                (adsbygoogle = window.adsbygoogle || []).push({});
+              </script>
+            <?php endif; ?>
           </div>
         <?php endif; ?>
 
-        <?php
+  <?php
       endwhile;
     else :
       echo '<p>No posts found</p>';
@@ -186,7 +217,7 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
      * - これで余計なページ番号やURL崩れを防ぐ
      */
     if (function_exists('gw_render_pager')) {
-      gw_render_pager($tekken7_query, 'list');
+      gw_render_pager($tekken7_query, $view_param);
     } else {
       // 念のためのフォールバック（本当は gw_render_pager を入れるべき）
       echo '<!-- gw_render_pager() not found -->';
