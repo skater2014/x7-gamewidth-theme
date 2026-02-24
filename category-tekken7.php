@@ -1,34 +1,30 @@
 <?php
 
 /**
- * category-tekken7.php（または該当テンプレ）修正版：全部入り（共通ページャ対応）
+ * category-tekken7.php（共通広告テンプレ対応版 / AJAX対応）
  *
- * ✅この版でやっていること
- * 1) #main は必ず出す（AJAXで #main を抜く前提）
- * 2) 親カテゴリ 'tekken7' + 子カテゴリをまとめて WP_Query
- * 3) 3件ごとに fluid広告（slot=3704037139）
- * 4) ページャーは共通関数 gw_render_pager($query, 'list') を使用（壊れない）
- *
- * ✅重要（AdSense）
- * - adsbygoogle.js（外部JS）はテンプレ内で何回も読み込まない
- *   → header.php or wp_head で “1回だけ” 読み込むのが正解
- * - このテンプレ内では <ins> と push だけにしてある
- *
- * ✅前提
- * - functions.php に gw_render_pager() が存在すること
- * - 可能なら functions.php に gw_get_cat_tree_ids_by_slug() も置く（無ければ下でフォールバック）
+ * - #main は必ず出す（AJAXで #main 抜き取り前提）
+ * - 親カテゴリ 'tekken7' + 子カテゴリをまとめて WP_Query
+ * - view=list/grid 切替（?view=list / ?view=grid）
+ * - 検索中は広告OFF（?s=...）
+ * - 広告は共通テンプレ templates/adcense/infeed-main-dual に統一
+ * - ページャーは gw_render_pager($query, $view_param)
  */
 
 get_header();
 
 /** view（list/grid） */
-$view_param = (isset($_GET['view']) && $_GET['view'] === 'grid') ? 'grid' : 'list';
+$view_param = function_exists('gw_get_view_param')
+  ? gw_get_view_param()
+  : ((isset($_GET['view']) && $_GET['view'] === 'grid') ? 'grid' : 'list');
+
 $view_class = ($view_param === 'grid') ? 'gallery-view' : 'list-view';
 
 /** 検索キーワード（s） */
 $kw = get_search_query();
-/** 検索中は広告OFF（必要なら） */
-$show_ads = (trim((string)$kw) === '');
+
+/** 検索中は広告OFF */
+$show_ads = (trim((string) $kw) === '');
 
 /** ページング */
 $paged = max(1, (int) get_query_var('paged', 1));
@@ -39,7 +35,7 @@ $parent_slug = 'tekken7';
 /**
  * 親 + 子カテゴリIDを取得
  * - functions.php に gw_get_cat_tree_ids_by_slug() があればそれを使う
- * - なければこのテンプレ内で最低限の取得をする（フォールバック）
+ * - なければこのテンプレ内でフォールバック
  */
 if (function_exists('gw_get_cat_tree_ids_by_slug')) {
   $cat_ids = (array) gw_get_cat_tree_ids_by_slug($parent_slug);
@@ -55,11 +51,9 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
     $cat_ids = array_values(array_unique($cat_ids));
   }
 }
-
 ?>
+
 <div id="main" class="<?php echo esc_attr($view_class); ?>" data-gw-module="live-search">
-
-
 
   <!-- 表示切替UI -->
   <div class="view-toggle-bar">
@@ -73,19 +67,16 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
   </div>
 
   <?php
-  // ✅カテゴリが見つからない場合
+  // カテゴリが見つからない場合
   if (empty($cat_ids)) :
     echo '<p>Category "tekken7" not found.</p>';
   else :
 
-    // ✅WP_Query 実行
     $tekken7_query = new WP_Query([
       'category__in'         => $cat_ids,
       'paged'                => $paged,
       'posts_per_page'       => 10,
       'ignore_sticky_posts'  => true,
-      // 'orderby'            => 'date',
-      // 'order'              => 'DESC',
     ]);
 
     $post_counter = 0;
@@ -128,36 +119,36 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
             <!-- サムネイルと抜粋 -->
             <div class="thumb-excerpt-wrapper">
 
-              <!-- サムネイル -->
               <div class="blog-thumbnail-box">
                 <a href="<?php the_permalink(); ?>">
                   <?php
+                  // NEW（14日以内）
                   $days  = 14;
                   $now   = (int) date_i18n('U');
                   $entry = (int) get_the_time('U');
-                  $term  = ($now - $entry) / 86400;
+                  $age_days = ($now - $entry) / 86400;
 
-                  if ($days > $term) {
+                  if ($age_days < $days) {
                     echo '<div class="box"><div class="ribbon ribbon-top-left"><span>New</span></div></div>';
                   }
 
-                  if (has_post_thumbnail()) :
+                  if (has_post_thumbnail()) {
                     $blog_thumbnail = wp_get_attachment_image_src(get_post_thumbnail_id(get_the_ID()), [600, 600]);
-                    $url = $blog_thumbnail ? $blog_thumbnail[0] : '';
-                    echo '<div class="blog-post-image" style="background-image:url(' . esc_url($url) . ')"></div>';
-                  else :
-                    $noimage = get_template_directory_uri() . '/images/noimage.gif';
-                    echo '<div class="blog-post-image" style="background-image:url(' . esc_url($noimage) . ')"></div>';
-                  endif;
+                    $url = ($blog_thumbnail && !empty($blog_thumbnail[0]))
+                      ? $blog_thumbnail[0]
+                      : (get_template_directory_uri() . '/images/noimage.gif');
+                  } else {
+                    $url = get_template_directory_uri() . '/images/noimage.gif';
+                  }
+
+                  echo '<div class="blog-post-image" style="background-image:url(' . esc_url($url) . ')"></div>';
                   ?>
-                  <!-- オーバーレイタイトル -->
                   <div class="image-title-overlay">
                     <h3 class="title-text"><?php the_title(); ?></h3>
                   </div>
                 </a>
               </div>
 
-              <!-- 抜粋 -->
               <div class="excerpt-box">
                 <p>
                   <?php
@@ -183,26 +174,19 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
 
         <?php
         /**
-         * ✅広告挿入（listのみ）
-         * - 3件ごとに fluid広告
-         * - 外部JS（adsbygoogle.js）はここで読み込まない（headerで1回だけ）
+         * ✅共通広告テンプレ（list/grid 両方のDOMを出す）
+         * - JSは #main の class 切替だけ
+         * - CSS .gw-only-list / .gw-only-grid で出し分け
+         *
+         * いまは 4件ごと。
+         * 3件ごとにしたいなら (% 4) を (% 3) に変更。
          */
+        if ($show_ads && (($post_counter % 4) === 0)) {
+          get_template_part('templates/adcense/infeed-main-dual', null, [
+            'after' => (int) $post_counter,
+          ]);
+        }
         ?>
-        <?php if ($post_counter % 3 === 0) : ?>
-          <div class="ads-container gw-only-list" style="margin: 30px 0;" data-gw-ad="list" data-gw-ad-after="<?php echo (int)$post_counter; ?>">
-            <ins class="adsbygoogle"
-              style="display:block"
-              data-ad-format="fluid"
-              data-ad-layout-key="-fd+4p+bc-bu-gm"
-              data-ad-client="ca-pub-9458790149381361"
-              data-ad-slot="3704037139"></ins>
-            <?php if ($view_param === 'list') : ?>
-              <script>
-                (adsbygoogle = window.adsbygoogle || []).push({});
-              </script>
-            <?php endif; ?>
-          </div>
-        <?php endif; ?>
 
   <?php
       endwhile;
@@ -212,15 +196,18 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
 
     wp_reset_postdata();
 
-    /**
-     * ✅ページャー（共通関数）
-     * - これで余計なページ番号やURL崩れを防ぐ
-     */
+    // ページャー（共通関数）
     if (function_exists('gw_render_pager')) {
       gw_render_pager($tekken7_query, $view_param);
     } else {
-      // 念のためのフォールバック（本当は gw_render_pager を入れるべき）
-      echo '<!-- gw_render_pager() not found -->';
+      echo '<div class="blog-pagination">';
+      echo paginate_links([
+        'current'   => max(1, (int) get_query_var('paged', 1)),
+        'total'     => max(1, (int) $tekken7_query->max_num_pages),
+        'prev_text' => '&#8592;',
+        'next_text' => '&#8594;',
+      ]);
+      echo '</div>';
     }
 
   endif;
@@ -228,7 +215,6 @@ if (function_exists('gw_get_cat_tree_ids_by_slug')) {
 
 </div><!-- /#main -->
 
-<!-- サイドバー -->
 <div id="single">
   <?php get_sidebar(); ?>
 </div>

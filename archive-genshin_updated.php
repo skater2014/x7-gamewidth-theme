@@ -1,19 +1,22 @@
 <?php
 
 /****************************************
-  archive-genshin_updated.php（AJAX対応 完成版）
+  archive-genshin_updated.php（AJAX対応 + 共通広告テンプレ対応）
  *****************************************/
 get_header();
 
 /** view（list/grid） */
-$view_param = (isset($_GET['view']) && $_GET['view'] === 'grid') ? 'grid' : 'list';
+$view_param = function_exists('gw_get_view_param')
+  ? gw_get_view_param()
+  : ((isset($_GET['view']) && $_GET['view'] === 'grid') ? 'grid' : 'list');
+
 $view_class = ($view_param === 'grid') ? 'gallery-view' : 'list-view';
 
 /** 検索キーワード（s） */
 $kw = get_search_query();
 
-/** 検索中は広告OFF（必要なら） */
-$show_ads = (trim((string)$kw) === '');
+/** 検索中は広告OFF */
+$show_ads = (trim((string) $kw) === '');
 ?>
 
 <!-- 必要ならパンくず -->
@@ -22,11 +25,8 @@ $show_ads = (trim((string)$kw) === '');
   ?>
 </div>
 
-
-<!-- ✅重要：data-gw-module を付ける（これが無いとJSのAJAXページャが動かない） -->
+<!-- ✅重要：AJAX対象 -->
 <div id="main" class="<?php echo esc_attr($view_class); ?>" data-gw-module="live-search">
-
-
 
   <!-- 表示切替UI -->
   <div class="view-toggle-bar">
@@ -39,11 +39,11 @@ $show_ads = (trim((string)$kw) === '');
     </span>
   </div>
 
-  <!-- ===== 上部：レスポンシブ ディスプレイ広告（自動サイズ） ===== -->
+  <!-- 上部広告（検索中はOFF） -->
   <?php if ($show_ads) : ?>
     <div class="gw-adbar" aria-hidden="true">
       <div class="gw-adbar__inner">
-        <!-- ✅ adsbygoogle.js は header.php で1回だけ読み込む（ここでは読み込まない） -->
+        <!-- adsbygoogle.js は header.php / wp_head で1回だけ -->
         <ins class="adsbygoogle"
           style="display:block"
           data-ad-client="ca-pub-9458790149381361"
@@ -56,14 +56,15 @@ $show_ads = (trim((string)$kw) === '');
       </div>
     </div>
   <?php endif; ?>
-  <!-- /上部広告 -->
 
   <?php
   global $wp_query; // メインクエリ
   $post_counter = 0;
 
-  if ($wp_query->have_posts()) :
-    while ($wp_query->have_posts()) : $wp_query->the_post();
+  if (have_posts()) :
+    while (have_posts()) :
+      the_post();
+      $post_counter++;
   ?>
       <!-- 記事カード -->
       <div id="post-<?php the_ID(); ?>" <?php post_class('custom-post-wrapper'); ?>>
@@ -87,7 +88,11 @@ $show_ads = (trim((string)$kw) === '');
             <span class="category"><?php echo do_shortcode('[category_taxonomy_links]'); ?></span>
 
             <span class="sidebar-comment-num">
-              <?php comments_popup_link('<i class="far fa-comments"></i> : 0', '<i class="far fa-comments"></i> : 1', '<i class="far fa-comments"></i> : %'); ?>
+              <?php comments_popup_link(
+                '<i class="far fa-comments"></i> : 0',
+                '<i class="far fa-comments"></i> : 1',
+                '<i class="far fa-comments"></i> : %'
+              ); ?>
             </span>
           </p>
 
@@ -99,23 +104,29 @@ $show_ads = (trim((string)$kw) === '');
               <?php
               // NEW リボン（14日以内）
               $days  = 14;
-              $now = (int) date_i18n('U');
+              $now   = (int) date_i18n('U');
               $entry = (int) get_the_time('U');
-              if (($now - $entry) / 86400 < $days) {
+
+              if ((($now - $entry) / 86400) < $days) {
                 echo '<div class="box"><div class="ribbon ribbon-top-left"><span>New</span></div></div>';
               }
 
               // 動画 or 画像
               $type     = get_post_meta(get_the_ID(), 'page_featured_type', true);
-              $video_id = get_post_meta(get_the_ID(), 'page_video_id', true);
+              $video_id = trim((string) get_post_meta(get_the_ID(), 'page_video_id', true));
+              $is_video = in_array($type, ['youtube', 'vimeo'], true) && ($video_id !== '');
 
-              if ($type === 'youtube' && $video_id) {
-                echo '<lite-youtube videoid="' . esc_attr($video_id) . '" style="width:100%;height:auto;" aria-label="Play YouTube video" tabindex="0"></lite-youtube>';
-              } elseif ($type === 'vimeo' && $video_id) {
-                echo '<lite-vimeo videoid="' . esc_attr($video_id) . '" aria-label="Play Vimeo video" tabindex="0"><div class="ltv-playbtn"></div></lite-vimeo>';
+              if ($is_video) {
+                if ($type === 'youtube') {
+                  echo '<lite-youtube videoid="' . esc_attr($video_id) . '" style="width:100%;height:auto;" aria-label="Play YouTube video" tabindex="0"></lite-youtube>';
+                } else {
+                  echo '<lite-vimeo videoid="' . esc_attr($video_id) . '" aria-label="Play Vimeo video" tabindex="0"><div class="ltv-playbtn"></div></lite-vimeo>';
+                }
               } else {
                 $thumb_url = get_the_post_thumbnail_url(get_the_ID(), [600, 600]);
-                if (!$thumb_url) $thumb_url = get_template_directory_uri() . '/images/noimage.gif';
+                if (!$thumb_url) {
+                  $thumb_url = get_template_directory_uri() . '/images/noimage.gif';
+                }
 
                 echo '<a href="' . esc_url(get_the_permalink()) . '" aria-label="' . esc_attr(get_the_title()) . '">';
                 echo '<div class="blog-post-image" style="background-image:url(' . esc_url($thumb_url) . ');"></div>';
@@ -127,7 +138,7 @@ $show_ads = (trim((string)$kw) === '');
 
             <!-- 抜粋 -->
             <div class="excerpt-box">
-              <p><?php echo dess_get_excerpt(260); ?></p>
+              <p><?php echo function_exists('dess_get_excerpt') ? dess_get_excerpt(260) : wp_trim_words(get_the_excerpt(), 50); ?></p>
               <div class="more-link-wrapper">
                 <a href="<?php the_permalink(); ?>" title="Explore More" class="more-link">Explore More &raquo;</a>
               </div>
@@ -138,27 +149,20 @@ $show_ads = (trim((string)$kw) === '');
       </div><!-- /.custom-post-wrapper -->
 
       <?php
-      $post_counter++;
-
-      /* ===== 3件ごとに In-feed ネイティブ広告 ===== */
-      if ($show_ads && ($post_counter % 3 === 0)) :
+      /**
+       * ✅ 共通広告テンプレ（list/grid両方DOMを最初から出す）
+       * - JSは #main class 切替だけ
+       * - 広告の表示切替は CSS (.gw-only-list / .gw-only-grid)
+       * - 広告再初期化は scripts.js 側の scheduleAdsInitInMain / gwInitAdsIn に任せる
+       */
+      if ($show_ads && (($post_counter % 4) === 0)) {
+        get_template_part('templates/adcense/infeed-main-dual', null, [
+          'after' => (int) $post_counter,
+        ]);
+      }
       ?>
-        <div class="gw-infeed gw-only-list" aria-hidden="true" data-gw-ad="list" data-gw-ad-after="<?php echo (int)$post_counter; ?>">
-          <ins class="adsbygoogle"
-            style="display:block"
-            data-ad-format="fluid"
-            data-ad-layout-key="-fd+4p+bc-bu-gm"
-            data-ad-client="ca-pub-9458790149381361"
-            data-ad-slot="3704037139"></ins>
-          <?php if ($view_param === 'list') : ?>
-            <script>
-              (adsbygoogle = window.adsbygoogle || []).push({});
-            </script>
-          <?php endif; ?>
-        </div>
-  <?php
-      endif;
 
+  <?php
     endwhile;
   else :
     echo '<p>No posts found</p>';
@@ -167,8 +171,21 @@ $show_ads = (trim((string)$kw) === '');
   wp_reset_postdata();
   ?>
 
-  <!-- ✅ページネーション（共通関数） -->
-  <?php gw_render_pager($wp_query, $view_param); ?>
+  <!-- ページネーション -->
+  <?php
+  if (function_exists('gw_render_pager')) {
+    gw_render_pager($wp_query, $view_param);
+  } else {
+    echo '<div class="blog-pagination">';
+    echo paginate_links([
+      'current'   => max(1, (int) get_query_var('paged', 1)),
+      'total'     => max(1, (int) $GLOBALS['wp_query']->max_num_pages),
+      'prev_text' => '&#8592;',
+      'next_text' => '&#8594;',
+    ]);
+    echo '</div>';
+  }
+  ?>
 
 </div><!-- /#main -->
 

@@ -1,8 +1,14 @@
 <?php
 get_header();
-?>
 
-<?php
+/**
+ * search.php
+ * - #main を必ず出す（AJAX差し替え前提）
+ * - view=list/grid 切替
+ * - 検索結果ループ内に共通広告テンプレを挿入（4件ごと）
+ * - list/grid の広告DOMは infeed-main-dual 側で両方出す前提
+ */
+
 // ============================================================
 // View mode (class + param)
 // ============================================================
@@ -83,7 +89,7 @@ if (!empty($tax_query)) {
 $search_query = new WP_Query($args);
 ?>
 
-<div id="main" class="<?php echo esc_attr(text: $view_class); ?>" data-gw-module="live-search">
+<div id="main" class="<?php echo esc_attr($view_class); ?>" data-gw-module="live-search">
 
   <div class="view-toggle-bar">
     <span class="view-toggle-control">
@@ -97,7 +103,10 @@ $search_query = new WP_Query($args);
 
   <?php if ($search_query->have_posts()) : ?>
 
-    <?php while ($search_query->have_posts()) : $search_query->the_post(); ?>
+    <?php $post_counter = 0; ?>
+
+    <?php while ($search_query->have_posts()) : $search_query->the_post();
+      $post_counter++; ?>
 
       <div
         id="post-<?php the_ID(); ?>"
@@ -124,7 +133,11 @@ $search_query = new WP_Query($args);
               </svg>
               <span class="category"><?php echo do_shortcode('[category_taxonomy_links]'); ?></span>
             <?php else : ?>
-              <span class="category"><?php echo esc_html(get_post_type_object(get_post_type())->labels->singular_name ?? ''); ?></span>
+              <?php
+              $pto = get_post_type_object(get_post_type());
+              $ptype_label = ($pto && isset($pto->labels->singular_name)) ? $pto->labels->singular_name : '';
+              ?>
+              <span class="category"><?php echo esc_html($ptype_label); ?></span>
             <?php endif; ?>
 
             <span class="sidebar-comment-num">
@@ -144,7 +157,7 @@ $search_query = new WP_Query($args);
               $days  = 14;
               $now   = (int) date_i18n('U');
               $entry = (int) get_the_time('U');
-              if (($now - $entry) / 86400 < $days) {
+              if ((($now - $entry) / 86400) < $days) {
                 echo '<div class="box"><div class="ribbon ribbon-top-left"><span>New</span></div></div>';
               }
 
@@ -180,7 +193,15 @@ $search_query = new WP_Query($args);
             </div>
 
             <div class="excerpt-box">
-              <p><?php echo dess_get_excerpt(260); ?></p>
+              <p>
+                <?php
+                if (function_exists('dess_get_excerpt')) {
+                  echo dess_get_excerpt(260);
+                } else {
+                  echo wp_trim_words(get_the_excerpt(), 50);
+                }
+                ?>
+              </p>
               <div class="more-link-wrapper">
                 <a href="<?php the_permalink(); ?>" title="Explore More" class="more-link">Explore More &raquo;</a>
               </div>
@@ -189,6 +210,16 @@ $search_query = new WP_Query($args);
 
         </div><!-- /.content-box -->
       </div><!-- /.custom-post-wrapper -->
+
+      <?php
+      // 共通 infeed 広告（4件ごと）
+      // infeed-main-dual 側で list/grid の両DOMを出す前提
+      if (($post_counter % 4) === 0) {
+        get_template_part('templates/adcense/infeed-main-dual', null, [
+          'after' => (int) $post_counter,
+        ]);
+      }
+      ?>
 
     <?php endwhile; ?>
 
@@ -225,6 +256,4 @@ $search_query = new WP_Query($args);
   <?php get_sidebar(); ?>
 </div>
 
-<?php
-get_footer();
-?>
+<?php get_footer(); ?>

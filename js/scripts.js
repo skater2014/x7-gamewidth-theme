@@ -978,6 +978,14 @@
         main.classList.add('list-view');
         main.classList.remove('gallery-view');
       }
+
+      // view切替の主導はJS。class反映後に広告を再初期化
+      try {
+        ensureAdsViewObserver();
+      } catch {}
+      try {
+        scheduleAdsInitInMain();
+      } catch {}
     }
 
     function enterSearchLayout() {
@@ -985,7 +993,9 @@
       if (!wrap) return;
 
       // ✅ 検索一覧レイアウトへ：トップ専用 class を外す（追加CSS不要）
-      try { wrap.classList.remove('page-wrapper-block'); } catch {}
+      try {
+        wrap.classList.remove('page-wrapper-block');
+      } catch {}
 
       // home-box を隠す（必要）
       try {
@@ -2112,6 +2122,7 @@
     console.log('[GW] runAll() called:', reason);
 
     safeCall('ensureAdsViewObserver', () => ensureAdsViewObserver());
+    safeCall('scheduleAdsInitInMain', () => scheduleAdsInitInMain());
 
     // ---- 全ページ共通 ----
     safeCall('HeaderAsideModule.apply', () => HeaderAsideModule.apply(reason));

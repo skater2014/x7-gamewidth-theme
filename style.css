@@ -8,7 +8,7 @@
 @import url(sanitize.css);
 
 /* Bootstrap カストマイズ 読み込み */
-/* @import url(./css/bootstrap.custom.css); /* Function.php 記載している */
+/* @import url(./css/bootstrap.custom.css); /* 記載している */
 
 /* Bootstrap Frame
 // Extra small devices (portrait phones, less than 576px)
@@ -573,8 +573,6 @@ body.dark-theme #btn-mode + .btn-switch::before {
 }
 
 //* ＝＝＝＝＝＝＝＝＝＝＝＝＝ フォントサイズ & Typography ＝＝＝＝＝＝＝＝＝＝＝＝＝ */
-
-
 
 h4 {
   font-size: 1.125rem;
@@ -2181,30 +2179,31 @@ body.dark-theme .my-link-red {
 }
 
 /* =========================================================
-   サムネイル付き記事一覧（ブログ/カテゴリ用）
+   サムネイル付き記事一覧（legacy: .post-item 用にスコープ）
+   ※ .custom-post-wrapper 系のカードに干渉しないよう限定
 ========================================================= */
 
-/* サムネイル側 */
-.blog-thumbnail-box {
+/* サムネイル側（legacy .post-item のみ） */
+.post-item .blog-thumbnail-box {
   flex: 0 0 35%;
   background: #333;
   overflow: hidden;
   height: 100%;
 }
 
-/* コンテンツ側（タイトル・抜粋） */
-.content-box {
+/* コンテンツ側（legacy .post-item のみ） */
+.post-item .content-box {
   flex: 1 1 60%;
   min-width: 300px;
 }
 
-/* スマホ（767px以下）は縦並び */
+/* スマホ（767px以下）は縦並び（legacy .post-item のみ） */
 @media screen and (max-width: 767px) {
   .post-item {
     flex-direction: column;
   }
-  .blog-thumbnail-box,
-  .content-box {
+  .post-item .blog-thumbnail-box,
+  .post-item .content-box {
     flex: 1 1 100%;
     min-width: 100%;
   }
@@ -2818,34 +2817,22 @@ a:focus {
   } /* 既に上で指定しているので明示再掲だけ。不要なら削除OK */
 }
 
-/* ========== スマホ時の投稿カード縦並び（クラス名を統一） ========== */
-@media (max-width: 650px) {
-  .custom-post-wrapper {
-    display: flex;
-    flex-direction: column; /* サムネ→本文の順で縦並び */
-    gap: 10px;
-    padding: 10px;
-  }
-  .blog-thumbnail-box,
-  .content-box {
-    width: 100%;
-    max-width: 100%;
-  }
-}
-
-/* =========================================================
-   FIX: custom-post-wrapper / content-box1 系のレスポンシブ安定化
-   （画像/動画混在でも崩れにくくする）
-========================================================= */
-
-/* 親 */
+/* 親（カード本体） */
 .custom-post-wrapper {
   display: flex;
+  flex-direction: row; /* サムネ左・本文右 */
+  flex-wrap: wrap; /* 既存の意図を維持 */
   gap: 20px;
   width: 100%;
   box-sizing: border-box;
   align-items: flex-start;
-  flex-wrap: wrap; /* 既存の意図を維持 */
+
+  border: 1px solid #ccc;
+  padding: 16px;
+  margin-bottom: 32px;
+  border-radius: 6px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+  background: var(--card-bg);
 }
 
 /* 子（超重要：flex子のはみ出し防止） */
@@ -2862,7 +2849,7 @@ a:focus {
   flex: 0 1 300px; /* 0 0 300px → 縮められるように */
   width: 100%;
   max-width: 300px;
-  overflow: hidden; /* ホバー演出が必要なら維持 */
+  overflow: hidden;
 }
 
 /* 既存の .blog-thumbnail-box { height:100%; } の悪影響を打ち消す */
@@ -2872,8 +2859,8 @@ a:focus {
 
 /* 本文側 */
 .custom-post-wrapper .content-box1 {
-  flex: 1 1 320px; /* min-width:300 固定より柔らかく */
-  min-width: 0; /* これが効く */
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 /* サムネ/動画の中身は必ず親幅に収める */
@@ -2903,7 +2890,7 @@ a:focus {
   /* 画像/動画側 */
   .custom-post-wrapper .blog-thumbnail-box1,
   .custom-post-wrapper .blog-thumbnail-box {
-    /*flex: 0 0 auto; /* 高さの変な伸縮を防ぐ */
+    /* flex: 0 0 auto;  高さの変な伸縮を防ぐ（必要なら有効化） */
     width: 100%;
     max-width: 100%;
     min-width: 0;
@@ -2920,33 +2907,56 @@ a:focus {
 }
 
 /* =========================================
-   投稿カード全体（.custom-post-wrapper）
+   レスポンシブ対応（モバイル）
 ========================================= */
-.custom-post-wrapper {
-  display: flex;
-  flex-direction: row; /* サムネ左・本文右 */
-  gap: 20px;
-  width: 100%;
-  border: 1px solid #ccc;
-  padding: 16px;
-  margin-bottom: 32px;
-  border-radius: 6px;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
-  box-sizing: border-box;
-  background: var(--card-bg);
-}
 
-/* サムネイル枠 */
-.blog-thumbnail-box1 {
-  flex: 0 0 300px;
-  max-width: 300px;
-  overflow: hidden;
-}
+/* 投稿カード / 抜粋レイアウト / モバイル表示（統合版） */
+@media screen and (max-width: 768px) {
+  .custom-post-wrapper {
+    flex-direction: column;
+  }
 
-/* 本文枠 */
-.content-box1 {
-  flex: 1;
-  min-width: 300px;
+  .custom-post-wrapper .blog-thumbnail-box1,
+  .custom-post-wrapper .content-box1 {
+    flex: 1 1 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .blog-post-image {
+    aspect-ratio: 16 / 9; /* モバイル時は横長比率 */
+  }
+
+  /* 抜粋レイアウト（.thumb-excerpt-wrapper）も縦並びに */
+  .thumb-excerpt-wrapper {
+    flex-direction: column;
+  }
+
+  /* 本文の並び制御 */
+  .custom-post-wrapper .content-box1 {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .post-title {
+    order: 1;
+  }
+
+  .custom-post-wrapper .blog-thumbnail-box1 {
+    order: 2;
+  }
+
+  .post-meta {
+    order: 3;
+  }
+
+  /* 必要になったら復活
+  .excerpt-box {
+    order: 4;
+    flex: 1 1 100%;
+    min-width: 100%;
+  }
+  */
 }
 
 /* =========================================
@@ -2971,18 +2981,12 @@ a:focus {
    抜粋レイアウト（.thumb-excerpt-wrapper）
 ========================================= */
 
-/* =========================================
-   抜粋レイアウト（.thumb-excerpt-wrapper）
-========================================= */
-
 .thumb-excerpt-wrapper {
   display: flex;
   gap: 20px;
   align-items: flex-start;
   min-width: 0; /* ← flex孫のはみ出し連鎖を止める */
 }
-
-
 
 /* excerpt overflow fix */
 .thumb-excerpt-wrapper,
@@ -3055,132 +3059,311 @@ a:focus {
 .image-title-overlay span {
   line-height: 1.4;
 }
+/* DISABLED OLD CSS: old-main-view-layout (removed; replaced by GW LAYOUT FINAL) */
 
-/* =========================================
-   レスポンシブ対応（モバイル）
-========================================= */
+/* === GW LAYOUT FINAL START === */
+/* unified for category/archive/taxonomy/search/index
+   - #main = layout
+   - .custom-post-wrapper = card shell only
+   - ad box supports .ads-container.gw-only-list and .gw-infeed.gw-only-list
+   - no !important
+*/
 
-/* 投稿カード / 抜粋レイアウト / モバイル表示（統合版） */
-@media screen and (max-width: 768px) {
-  /* 投稿カード（バージョン1）を縦並びに */
-  .custom-post-wrapper {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .blog-thumbnail-box1,
-  .content-box1 {
-    flex: 1 1 100%;
-    max-width: 100%;
-  }
-
-  .blog-post-image {
-    aspect-ratio: 16 / 9; /* モバイル時は横長比率 */
-  }
-
-  /* 抜粋レイアウト（.thumb-excerpt-wrapper）も縦並びに */
-  .thumb-excerpt-wrapper {
-    flex-direction: column;
-  }
-
-  /* 本文の並び制御 */
-  .content-box1 {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .post-title {
-    order: 1;
-  }
-
-  .blog-thumbnail-box1 {
-    order: 2;
-  }
-
-  .post-meta {
-    order: 3;
-  }
-
-  /* 必要になったら復活
-  .excerpt-box {
-    order: 4;
-    flex: 1 1 100%;
-    min-width: 100%;
-  }
-  */
+/* view switch */
+#main.gallery-view .gw-only-list {
+  display: none;
+}
+#main.list-view .gw-only-grid {
+  display: none;
 }
 
-/* ── トグル行（常時全幅） ───────────────── */
+/* toggle row */
 .view-toggle-bar {
   display: block;
   width: 100%;
   margin: 0 0 10px;
 }
-
-/* モバイルはトグル非表示（任意） */
 @media (max-width: 767px) {
   .view-toggle-bar {
     display: none;
   }
 }
 
-/* ── リスト表示（1列） ───────────────── */
-#main.list-view {
-  display: block; /* 念のため #main を非flex化 */
-}
-#main.list-view .custom-post-wrapper {
+/* ------------------------------
+   card shell only (layout is #main)
+------------------------------ */
+.custom-post-wrapper {
+  display: block;
   width: 100%;
-  margin: 0 0 10px;
+  box-sizing: border-box;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  background: var(--card-bg, #fff);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+  padding: 16px;
+  margin: 0 0 12px;
   float: none;
+  clear: none;
 }
 
-/* ── 768px以上：ギャラリー = flexで2カラム ───────────────── */
-@media (min-width: 768px) {
-  #main.gallery-view {
-    display: flex; /* gridは使わない */
-    flex-wrap: wrap;
-    gap: 10px; /* 列/行のすき間 */
+/* ------------------------------
+   list-view (1 column)
+------------------------------ */
+#main.list-view {
+  display: block;
+}
+
+#main.list-view > .custom-post-wrapper {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 0 12px;
+}
+
+/* list internal layout (only under #main.list-view) */
+#main.list-view .thumb-excerpt-wrapper {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+#main.list-view .blog-thumbnail-box1,
+#main.list-view .blog-thumbnail-box {
+  flex: 0 1 300px;
+  width: 100%;
+  max-width: 300px;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 8px;
+}
+#main.list-view .content-box1,
+#main.list-view .content-box,
+#main.list-view .excerpt-box {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+/* list ad box (works for .ads-container.gw-only-list and .gw-infeed.gw-only-list) */
+#main.list-view > .gw-only-list {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  background: var(--card-bg, #fff);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+
+  padding: 28px 16px 16px;
+  margin: 0 0 12px;
+  float: none;
+  clear: none;
+  overflow: hidden;
+}
+
+/* Sponsored label (list ad) */
+#main.list-view > .gw-only-list::before {
+  content: 'Sponsored';
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.75;
+  letter-spacing: 0.02em;
+  z-index: 2;
+}
+
+/* common adsense inside list ad wrappers */
+#main.list-view > .gw-only-list ins.adsbygoogle {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 120px;
+  margin: 0 auto;
+}
+
+/* tablet/mobile list internal stacking */
+@media (max-width: 900px) {
+  #main.list-view .thumb-excerpt-wrapper {
+    flex-direction: column;
+    gap: 12px;
     align-items: stretch;
   }
+  #main.list-view .blog-thumbnail-box1,
+  #main.list-view .blog-thumbnail-box,
+  #main.list-view .content-box1,
+  #main.list-view .content-box,
+  #main.list-view .excerpt-box {
+    width: 100%;
+    max-width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  #main.list-view > .gw-only-list {
+    padding: 24px 12px 12px;
+  }
+}
 
-  /* トグル行＆ページネーションは1行専有（列に入れない） */
-  #main.gallery-view .view-toggle-bar,
-  #main.gallery-view .blog-pagination {
+/* ------------------------------
+   gallery-view (2 columns >=768)
+------------------------------ */
+@media (min-width: 768px) {
+  #main.gallery-view {
+    --gw-gap-x: 10px;
+    --gw-gap-y: 12px;
+
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--gw-gap-x);
+    row-gap: var(--gw-gap-y);
+    align-items: stretch;
+    align-content: flex-start;
+  }
+
+  /* direct non-card children occupy full row */
+  #main.gallery-view > *:not(.custom-post-wrapper) {
     flex: 0 0 100%;
     width: 100%;
+    max-width: 100%;
+    margin: 0;
+    float: none;
+    clear: both;
   }
-  /* ページネーションは常に一番下へ */
-  #main.gallery-view .blog-pagination {
+
+  /* hidden/empty ad bars should not consume row */
+  #main.gallery-view > .gw-adbar[aria-hidden='true'],
+  #main.gallery-view > .gw-adbar:empty {
+    display: none;
+    flex: 0 0 0;
+    width: 0;
+    max-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  /* full-row wrappers (except grid slot ad card) */
+  #main.gallery-view > .gw-infeed,
+  #main.gallery-view > .ads-container,
+  #main.gallery-view > .gw-adbar,
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card:not(.gw-only-grid) {
+    flex: 0 0 100%;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    float: none;
+    clear: both;
+  }
+
+  /* pager bottom */
+  #main.gallery-view > .blog-pagination {
     order: 9999;
     margin-top: 10px;
   }
 
-  /* 外側サイズだけ2列化。カード内flexはそのままでもOK */
-  #main.gallery-view .custom-post-wrapper {
-    box-sizing: border-box;
-    flex: 0 0 calc(50% - 10px);
-    max-width: calc(50% - 10px);
-    margin: 0; /* gapで管理 */
-    float: none;
+  /* normal cards = 2 cols */
+  #main.gallery-view > .custom-post-wrapper:not(.gw-ad-card) {
+    flex: 0 0 calc((100% - var(--gw-gap-x)) / 2);
+    max-width: calc((100% - var(--gw-gap-x)) / 2);
+    width: auto;
+    margin: 0;
+    align-self: stretch;
   }
 
-  /* 2カラム時、カード内を縦積みにしたい場合（任意） */
+  /* grid ad card = 1 slot */
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid {
+    position: relative;
+    flex: 0 0 calc((100% - var(--gw-gap-x)) / 2);
+    max-width: calc((100% - var(--gw-gap-x)) / 2);
+    width: auto;
+    margin: 0;
+    align-self: stretch;
+    padding-top: 28px; /* label space */
+  }
+
+  /* Sponsored label (grid ad) */
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid::before {
+    content: 'Sponsored';
+    position: absolute;
+    top: 8px;
+    left: 12px;
+    font-size: 12px;
+    line-height: 1;
+    opacity: 0.75;
+    letter-spacing: 0.02em;
+    z-index: 2;
+  }
+
+  /* gallery internal layout */
   #main.gallery-view .thumb-excerpt-wrapper {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
+  #main.gallery-view .blog-thumbnail-box1,
   #main.gallery-view .blog-thumbnail-box,
+  #main.gallery-view .content-box1,
+  #main.gallery-view .content-box,
   #main.gallery-view .excerpt-box {
-    flex: none;
     width: 100%;
     max-width: 100%;
+    min-width: 0;
+    flex: none;
   }
-  #main.gallery-view .blog-post-image {
-    aspect-ratio: 16/9;
-    height: auto;
+  #main.gallery-view .blog-thumbnail-box1,
+  #main.gallery-view .blog-thumbnail-box {
+    overflow: hidden;
+    border-radius: 8px;
+  }
+
+  /* grid ad card inner cleanup (PHP markup差分吸収) */
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid .content-box {
+    padding: 0;
+  }
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid .thumb-excerpt-wrapper {
+    margin: 0;
+    align-items: stretch;
+  }
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid .gw-ad-square {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid .gw-ad-square ins.adsbygoogle {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-height: 250px;
+  }
+
+  /* grid ad text/button area hidden (buttonなし統一) */
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid .excerpt-box,
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid .more-link-wrapper,
+  #main.gallery-view > .custom-post-wrapper.gw-ad-card.gw-only-grid .more-link {
+    display: none;
   }
 }
+
+/* mobile: even if gallery class remains, keep 1 col */
+@media (max-width: 767px) {
+  #main.gallery-view {
+    display: block;
+  }
+
+  #main.gallery-view > .custom-post-wrapper,
+  #main.gallery-view > .ads-container,
+  #main.gallery-view > .gw-infeed,
+  #main.gallery-view > .gw-adbar {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 0 12px;
+    float: none;
+    clear: none;
+  }
+}
+/* === GW LAYOUT FINAL END === */
 
 header {
   margin: 0px auto;
@@ -3188,7 +3371,7 @@ header {
 
 /****************************************
 
-          Comment Popuplink
+Comment Popuplink
 
 *****************************************/
 
@@ -3221,22 +3404,22 @@ header {
   /*color: var(--link-color-dark-type2);*/
 }
 
+/*
 .content-box {
   width: 100%;
-  /*float: right;*/
-  /*margin-left: -15px;*/
+  margin-left: -15px;
   margin: 0px;
-  /*clear: both;*/
+  clear: both;
 }
 
 @media only screen and (min-width: 768px) {
   .content-box {
     width: 70%;
     float: right;
-    /*margin-left: -15px;*/
     margin-bottom: 20px;
   }
 }
+*/
 
 /* materia1-post.php Recently updated content box links */
 
@@ -7425,3 +7608,4 @@ lite-vimeo {
   border: 0;
   border-radius: 10px;
 }
+

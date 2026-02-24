@@ -1,9 +1,22 @@
 <?php
+
 /****************************************
   taxonomy.php
   カスタム投稿にカテゴリーを追加したタクソノミーの一覧ページ
-*****************************************/
+ *****************************************/
 get_header();
+
+/** view（list/grid） */
+$view_param = function_exists('gw_get_view_param')
+  ? gw_get_view_param()
+  : ((isset($_GET['view']) && $_GET['view'] === 'grid') ? 'grid' : 'list');
+
+$view_class = ($view_param === 'grid') ? 'gallery-view' : 'list-view';
+
+/** 検索キーワード（s） */
+$kw = get_search_query();
+/** 検索中は広告OFF */
+$show_ads = (trim((string) $kw) === '');
 
 // ① 現在表示しているターム情報を取得
 $term = get_queried_object();
@@ -11,40 +24,63 @@ $term = get_queried_object();
 // ② ページング
 $paged = max(1, (int) get_query_var('paged', 1));
 
+$custom_query = null;
+
 // ③ クエリ設定（カスタム投稿タイプを追加）
-$args = [
-  'post_type' => ['post', 'genshin_updated', 'genshin_updated_jp', 'artifacts', 'genshin_build'],
-  'tax_query' => [
-    [
-      'taxonomy' => $term->taxonomy,
-      'field'    => 'slug',
-      'terms'    => $term->slug,
+if ($term && !is_wp_error($term) && !empty($term->taxonomy) && !empty($term->slug)) {
+  $args = [
+    'post_type' => ['post', 'genshin_updated', 'genshin_updated_jp', 'artifacts', 'genshin_build'],
+    'tax_query' => [
+      [
+        'taxonomy' => $term->taxonomy,
+        'field'    => 'slug',
+        'terms'    => $term->slug,
+      ],
     ],
-  ],
-  'posts_per_page'      => 10,
-  'paged'               => $paged,
-  'ignore_sticky_posts' => true,
-];
+    'posts_per_page'      => 10,
+    'paged'               => $paged,
+    'ignore_sticky_posts' => true,
+  ];
 
-// ④ クエリ実行
-$custom_query = new WP_Query($args);
+  // ④ クエリ実行
+  $custom_query = new WP_Query($args);
+}
 ?>
-<br>
 
-<div class="wrapper-lb1">
-  <div id="nn_lb1">
-    <!--google ads--><ins class="adsbygoogle" style="display:block; text-align:center;"
-         data-ad-layout="in-article" data-ad-format="fluid"
-         data-ad-client="ca-pub-9458790149381361" data-ad-slot="8249786808"></ins>
-    <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
-    <!--google ads end-->
+<?php if ($show_ads) : ?>
+  <div class="wrapper-lb1">
+    <div id="nn_lb1">
+      <ins class="adsbygoogle"
+        style="display:block; text-align:center;"
+        data-ad-layout="in-article"
+        data-ad-format="fluid"
+        data-ad-client="ca-pub-9458790149381361"
+        data-ad-slot="8249786808"></ins>
+      <script>
+        (adsbygoogle = window.adsbygoogle || []).push({});
+      </script>
+    </div>
   </div>
-</div>
+<?php endif; ?>
 
-<div id="main">
+<div id="main" class="<?php echo esc_attr($view_class); ?>" data-gw-module="live-search">
 
-  <?php if ($custom_query->have_posts()) : ?>
-    <?php while ($custom_query->have_posts()) : $custom_query->the_post(); ?>
+  <!-- 表示切替UI -->
+  <div class="view-toggle-bar">
+    <span class="view-toggle-control">
+      <input id="view-list" class="view-toggle-radio" type="radio" name="view" value="list" <?php checked($view_param, 'list'); ?>>
+      <label for="view-list" class="view-toggle-label">List</label>
+
+      <input id="view-grid" class="view-toggle-radio" type="radio" name="view" value="grid" <?php checked($view_param, 'grid'); ?>>
+      <label for="view-grid" class="view-toggle-label">Gallery</label>
+    </span>
+  </div>
+
+  <?php if ($custom_query && $custom_query->have_posts()) : ?>
+    <?php $post_counter = 0; ?>
+
+    <?php while ($custom_query->have_posts()) : $custom_query->the_post();
+      $post_counter++; ?>
 
       <div id="post-<?php the_ID(); ?>" <?php post_class('custom-post-wrapper'); ?>>
         <div class="content-box">
@@ -54,41 +90,56 @@ $custom_query = new WP_Query($args);
           </a>
 
           <p class="post-meta">
-            <svg class="icon icon-clock"><use xlink:href="#icon-clock"></use></svg>
+            <svg class="icon icon-clock">
+              <use xlink:href="#icon-clock"></use>
+            </svg>
             <span class="post-date"><?php the_time(get_option('date_format')); ?></span>
 
-            <svg class="icon icon-price-tags"><use xlink:href="#icon-price-tags"></use></svg>
+            <svg class="icon icon-price-tags">
+              <use xlink:href="#icon-price-tags"></use>
+            </svg>
             <span class="category"><?php echo do_shortcode('[category_taxonomy_links]'); ?></span>
 
             <span class="sidebar-comment-num">
-              <?php comments_popup_link('<i class="far fa-comments"></i> : 0', '<i class="far fa-comments"></i> : 1', '<i class="far fa-comments"></i> : %'); ?>
+              <?php comments_popup_link(
+                '<i class="far fa-comments"></i> : 0',
+                '<i class="far fa-comments"></i> : 1',
+                '<i class="far fa-comments"></i> : %'
+              ); ?>
             </span>
           </p>
 
           <div class="thumb-excerpt-wrapper">
             <div class="blog-thumbnail-box">
               <?php
-              // NEWマーク
+              // NEWマーク（14日以内）
               $days  = 14;
               $now   = (int) date_i18n('U');
               $entry = (int) get_the_time('U');
-              if ( ($now - $entry) / 86400 < $days ) {
+              if ((($now - $entry) / 86400) < $days) {
                 echo '<div class="box"><div class="ribbon ribbon-top-left"><span>New</span></div></div>';
               }
 
               // 動画 or サムネ
               $type     = get_post_meta(get_the_ID(), 'page_featured_type', true);
-              $video_id = get_post_meta(get_the_ID(), 'page_video_id', true);
+              $video_id = trim((string) get_post_meta(get_the_ID(), 'page_video_id', true));
+              $is_video = in_array($type, ['youtube', 'vimeo'], true) && ($video_id !== '');
 
-              if ($type === 'youtube' && $video_id) {
-                echo '<lite-youtube videoid="' . esc_attr($video_id) . '" style="max-width:100%;height:auto;" aria-label="Play YouTube video" tabindex="0"></lite-youtube>';
-              } elseif ($type === 'vimeo' && $video_id) {
-                echo '<lite-vimeo videoid="' . esc_attr($video_id) . '" aria-label="Play Vimeo video" tabindex="0"><div class="ltv-playbtn"></div></lite-vimeo>';
+              if ($is_video) {
+                echo '<div class="thumb-media is-video">';
+                if ($type === 'youtube') {
+                  echo '<lite-youtube videoid="' . esc_attr($video_id) . '" style="max-width:100%;height:auto;" aria-label="Play YouTube video" tabindex="0"></lite-youtube>';
+                } else {
+                  echo '<lite-vimeo videoid="' . esc_attr($video_id) . '" aria-label="Play Vimeo video" tabindex="0"><div class="ltv-playbtn"></div></lite-vimeo>';
+                }
+                echo '</div>';
               } else {
                 $thumb_url = get_the_post_thumbnail_url(get_the_ID(), [600, 600]);
-                if (!$thumb_url) $thumb_url = get_template_directory_uri() . '/images/noimage.gif';
+                if (!$thumb_url) {
+                  $thumb_url = get_template_directory_uri() . '/images/noimage.gif';
+                }
 
-                echo '<a href="' . esc_url(get_the_permalink()) . '" aria-label="' . esc_attr(get_the_title()) . '">';
+                echo '<a href="' . esc_url(get_the_permalink()) . '" class="thumb-media is-thumb" aria-label="' . esc_attr(get_the_title()) . '">';
                 echo '<div class="blog-post-image" style="background-image:url(' . esc_url($thumb_url) . ');"></div>';
                 echo '<div class="image-title-overlay"><h3 class="title-text">' . esc_html(get_the_title()) . '</h3></div>';
                 echo '</a>';
@@ -97,7 +148,7 @@ $custom_query = new WP_Query($args);
             </div>
 
             <div class="excerpt-box">
-              <p><?php echo dess_get_excerpt(260); ?></p>
+              <p><?php echo function_exists('dess_get_excerpt') ? dess_get_excerpt(260) : wp_trim_words(get_the_excerpt(), 50); ?></p>
               <div class="more-link-wrapper">
                 <a href="<?php the_permalink(); ?>" title="Explore More" class="more-link">Explore More &raquo;</a>
               </div>
@@ -107,30 +158,43 @@ $custom_query = new WP_Query($args);
         </div><!-- /.content-box -->
       </div><!-- /.custom-post-wrapper -->
 
+      <?php
+      /**
+       * ✅ 共通広告テンプレ（list/grid 両方のDOMを最初から出す）
+       * - JSは #main の class 切替だけ
+       * - CSS .gw-only-list / .gw-only-grid で表示切替
+       * - 4件ごと（必要なら %3 に変更）
+       */
+      if ($show_ads && (($post_counter % 4) === 0)) {
+        get_template_part('templates/adcense/infeed-main-dual', null, [
+          'after' => (int) $post_counter,
+        ]);
+      }
+      ?>
+
     <?php endwhile; ?>
 
     <!-- ✅ページャー：共通関数に統一（WP_Query を渡す） -->
     <?php
-      if (function_exists('gw_render_pager')) {
-        // taxonomyは view を使ってないなら list 固定でOK
-        gw_render_pager($custom_query, 'list');
-      } else {
-        echo '<div class="blog-pagination">';
-        echo paginate_links([
-          'current'   => max(1, (int) get_query_var('paged', 1)),
-          'total'     => max(1, (int) $custom_query->max_num_pages),
-          'prev_text' => '&#8592;',
-          'next_text' => '&#8594;',
-        ]);
-        echo '</div>';
-      }
+    if (function_exists('gw_render_pager')) {
+      gw_render_pager($custom_query, $view_param);
+    } else {
+      echo '<div class="blog-pagination">';
+      echo paginate_links([
+        'current'   => max(1, (int) get_query_var('paged', 1)),
+        'total'     => max(1, (int) $custom_query->max_num_pages),
+        'prev_text' => '&#8592;',
+        'next_text' => '&#8594;',
+      ]);
+      echo '</div>';
+    }
     ?>
 
   <?php else : ?>
     <p>No posts found</p>
   <?php endif; ?>
 
-  <?php wp_reset_postdata(); ?>
+  <?php if ($custom_query instanceof WP_Query) wp_reset_postdata(); ?>
 
 </div><!-- /#main -->
 
